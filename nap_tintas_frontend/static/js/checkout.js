@@ -36,7 +36,7 @@ async function syncCartWithCatalog() {
     }
     const box = document.getElementById("cart-notes");
     if (box && notes.length) {
-        box.innerHTML = notes.map(n => `<div class="error-message">${n}</div>`).join("");
+        box.innerHTML = notes.map(n => `<div class="error-message">${escapeHtml(n)}</div>`).join("");
     }
 }
 
@@ -53,20 +53,22 @@ function renderCart() {
     let total = 0;
 
     container.innerHTML = cart.map((item, index) => {
-        const subtotal = item.price * item.quantity;
+        const price = Number(item.price) || 0;
+        const quantity = Math.max(1, parseInt(item.quantity, 10) || 1);
+        const subtotal = price * quantity;
         total += subtotal;
 
         return `
             <div class="cart-row">
                 <div>
-                    <strong>${item.name}</strong>
-                    <div>${money(item.price)} cada</div>
+                    <strong>${escapeHtml(item.name)}</strong>
+                    <div>${money(price)} cada</div>
                 </div>
 
                 <div class="quantity-control">
-                    <button type="button" onclick="changeQuantity(${index}, -1)" aria-label="Diminuir quantidade">${icon("minus")}</button>
-                    <span>${item.quantity}</span>
-                    <button type="button" onclick="changeQuantity(${index}, 1)" aria-label="Aumentar quantidade">${icon("plus")}</button>
+                    <button type="button" data-index="${index}" data-delta="-1" aria-label="Diminuir quantidade">${icon("minus")}</button>
+                    <span>${quantity}</span>
+                    <button type="button" data-index="${index}" data-delta="1" aria-label="Aumentar quantidade">${icon("plus")}</button>
                 </div>
 
                 <strong>${money(subtotal)}</strong>
@@ -128,9 +130,9 @@ async function submitPayment(event) {
         result.innerHTML = `
             <div class="success-message">
                 <strong>Pedido recebido!</strong>
-                <p>Número: ${data.order.id}</p>
-                <p>Total: ${money(data.order.total)}</p>
-                <small>Enviaremos as instruções de pagamento para ${data.order.customer.email}. O pedido só é separado depois da confirmação do pagamento.</small>
+                <p>Número: ${escapeHtml(data.order.id)}</p>
+                <p>Total: ${money(Number(data.order.total) || 0)}</p>
+                <small>Enviaremos as instruções de pagamento para ${escapeHtml(data.order.customer.email)}. O pedido só é separado depois da confirmação do pagamento.</small>
             </div>
         `;
 
@@ -139,7 +141,7 @@ async function submitPayment(event) {
         updateCartCount();
 
     } catch (error) {
-        result.innerHTML = `<div class="error-message">${error.message}</div>`;
+        result.innerHTML = `<div class="error-message">${escapeHtml(error.message)}</div>`;
     } finally {
         button.disabled = false;
         button.innerHTML = `Enviar pedido ${icon("arrow-right")}`;
@@ -149,6 +151,10 @@ async function submitPayment(event) {
 document.addEventListener("DOMContentLoaded", async () => {
     await syncCartWithCatalog();
     renderCart();
+    document.getElementById("cart-items").addEventListener("click", event => {
+        const button = event.target.closest("[data-delta]");
+        if (button) changeQuantity(Number(button.dataset.index), Number(button.dataset.delta));
+    });
     document.getElementById("payment-form")
         .addEventListener("submit", submitPayment);
 });

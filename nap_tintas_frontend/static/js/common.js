@@ -51,6 +51,31 @@ function money(value) {
     });
 }
 
+/* ---------- Segurança (XSS) ----------
+   Todo texto vindo de produto, carrinho, API ou do usuário e inserido via innerHTML
+   DEVE passar por escapeHtml(); URLs de imagem passam por safeImageUrl(). */
+
+function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+}
+
+// Só aceita caminho interno, http(s) ou data:image (sem SVG). Qualquer outra coisa vira "".
+function safeImageUrl(value) {
+    const url = String(value ?? "").trim();
+    if (/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(url)) return url;
+    if (/[\s"'<>\\]/.test(url)) return "";
+    if (url.startsWith("/") && !url.startsWith("//")) return url;
+    return /^https?:\/\/[^/]/i.test(url) ? url : "";
+}
+
+// Nome de ícone do sprite: só letras minúsculas, números e hífen.
+function safeIconName(value, fallback = "palette") {
+    const name = String(value ?? "");
+    return /^[a-z0-9-]{1,40}$/.test(name) ? name : fallback;
+}
+
 /* ---------- Ícones (Lucide) ----------
    Os ícones ficam num sprite SVG em templates/partials/_icons.html.
    Para usar em JS:  icon("check")

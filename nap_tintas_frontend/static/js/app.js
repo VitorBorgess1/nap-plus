@@ -4,15 +4,6 @@
 
 let aiHistory = [];
 
-// [CATÁLOGO NOVO] Evita que texto vindo da IA/banco seja interpretado como HTML.
-function escapeHtml(value) {
-    return String(value ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-}
-
 // [CATÁLOGO NOVO] Com preço cadastrado mostra o valor; sem preço (0/vazio no banco) manda consultar a equipe, nunca "R$ 0,00".
 function formatPrice(price) {
     const value = Number(price);
@@ -165,4 +156,4 @@ async function getRecommendations() {
 document.addEventListener(
     "DOMContentLoaded",
     getRecommendations
-);
+);

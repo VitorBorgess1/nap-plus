@@ -1,0 +1,25 @@
+# Segredos e configuração local — NUNCA versionar
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Node
+node_modules/
+
+# Dados reais da loja (pedidos, fornecedores...) e temporários
+nap_tintas_frontend/data/admin_data.json
+nap_tintas_frontend/data/*.tmp
+
+# Editor / sistema
+.vscode/
+.idea/
+.DS_Store

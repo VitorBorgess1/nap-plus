@@ -24,14 +24,35 @@ class FakePostgREST:
         self.tables = tables
         self.requests = []
         self.deny_writes = False
+        # Usuários do "Supabase Auth" falso: e-mail -> (senha, app_metadata)
+        self.auth_users = {"admin@teste.com": ("senha-teste", {}),
+                           "papel@teste.com": ("senha-papel", {"role": "admin"}),
+                           "cliente@teste.com": ("senha-cliente", {})}
+        self.auth_logouts = 0
         outer = self
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
 
+            def _auth(self, method, u):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n)) if n else {}
+                if u.path.endswith("/token"):
+                    found = outer.auth_users.get(str(body.get("email", "")).lower())
+                    if not found or found[0] != body.get("password"):
+                        return self._send(400, {"error": "invalid_grant"})
+                    return self._send(200, {"access_token": "tok", "user": {
+                        "id": "uid-" + body["email"], "email": body["email"], "app_metadata": found[1]}})
+                if u.path.endswith("/logout"):
+                    outer.auth_logouts += 1
+                    return self._send(200, {})
+                return self._send(404, {})
+
             def _run(self, method):
                 u = urlparse(self.path)
+                if u.path.startswith("/auth/v1/"):
+                    return self._auth(method, u)
                 table = unquote(u.path.split("/rest/v1/")[1])
                 q = {k: v[0] for k, v in parse_qs(u.query).items()}
                 n = int(self.headers.get("Content-Length") or 0)
@@ -86,11 +107,11 @@ class FakePostgREST:
 def load_app(env):
     """Importa o app.py do zero com as variáveis dadas (sem ler .env de verdade)."""
     for k in ["PRODUCTS_SOURCE", "SUPABASE_URL", "SUPABASE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_TABLE",
-              "SUPABASE_STOCK_TABLE", "SUPABASE_CACHE_SECONDS", "PRODUCTS_FILE", "ADMIN_EMAIL", "ADMIN_PASSWORD",
-              "SECRET_KEY", "ADMIN_DATA_FILE", "SUPABASE_UNTRACKED_STOCK"]:
+              "SUPABASE_STOCK_TABLE", "SUPABASE_CACHE_SECONDS", "PRODUCTS_FILE", "ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_EMAILS",
+              "SECRET_KEY", "ADMIN_DATA_FILE", "ADMIN_EMAILS", "SUPABASE_UNTRACKED_STOCK"]:
         os.environ.pop(k, None)
     import tempfile
-    admin_defaults = {"ADMIN_EMAIL": "admin@teste.com", "ADMIN_PASSWORD": "senha-teste", "SECRET_KEY": "chave-de-teste",
+    admin_defaults = {"ADMIN_EMAILS": "admin@teste.com", "SECRET_KEY": "chave-de-teste",
                       "ADMIN_DATA_FILE": str(Path(tempfile.mkdtemp()) / "admin_data.json")}
     os.environ.update({**admin_defaults, **env})
     import dotenv
@@ -438,7 +459,10 @@ class StartupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "p.json"
             f.write_text(json.dumps([{"id": 1, "name": "J", "brand": "b", "category": "Parede", "price": 5, "stock": 2}]))
-            mod = load_app({"PRODUCTS_SOURCE": "json", "PRODUCTS_FILE": str(f)})
+            auth = FakePostgREST({})  # o login do painel é sempre pelo Supabase Auth, mesmo com catálogo em JSON
+            self.addCleanup(auth.close)
+            mod = load_app({"PRODUCTS_SOURCE": "json", "PRODUCTS_FILE": str(f),
+                            "SUPABASE_URL": auth.url, "SUPABASE_KEY": "k"})
             c = admin_client(mod)
             self.assertEqual(c.get("/api/products").get_json()[0]["name"], "J")
             self.assertEqual(c.put("/api/admin/products/1", json={"stock": 9}).get_json()["stock"], 9)

@@ -10,11 +10,12 @@ _BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(_BASE_DIR / ".env")
 load_dotenv(_BASE_DIR / "IA-NAP" / ".env")
 
-from catalog import CatalogError, create_catalog  # noqa: E402  (precisa vir depois do load_dotenv)
+from catalog import CatalogError, create_catalog, to_list  # noqa: E402  (precisa vir depois do load_dotenv)
 # --- INÍCIO integração IA NAP+ ---
 # Módulos padrão do Python (nenhuma dependência nova em requirements.txt)
 # usados só para encaminhar a mensagem ao serviço Node da IA-NAP.
 import os
+import re
 import json
 import time
 import threading
@@ -25,28 +26,38 @@ import urllib.error
 app = Flask(__name__)
 
 # ============================================================
-# SEGURANÇA DO PAINEL ADMIN
+# SEGURANÇA DO PAINEL ADMIN — autenticação via Supabase Auth
 # ------------------------------------------------------------
-# ADMIN_EMAIL (opcional) e ADMIN_PASSWORD (obrigatória) ficam no .env.
-# Sem ADMIN_PASSWORD o painel fica TRANCADO (nunca aberto por esquecimento).
-# SECRET_KEY assina o cookie de sessão: defina uma fixa em produção
-# (senão as sessões caem a cada reinício). SESSION_COOKIE_SECURE=1 com HTTPS.
+# O login valida e-mail e senha no Supabase Auth (GoTrue) A PARTIR DO SERVIDOR; o navegador
+# nunca decide quem é admin. Só entra quem for AUTORIZADO:
+#   * e-mail listado em ADMIN_EMAILS (separados por vírgula; ADMIN_EMAIL antigo também vale), ou
+#   * usuário com app_metadata.role = "admin" (campo que só o servidor/painel do Supabase grava).
+# Usuário autenticado mas não autorizado recebe 403. Sem SUPABASE_URL/SUPABASE_KEY o login
+# fica bloqueado (503): o painel nunca abre por esquecimento. ADMIN_PASSWORD NÃO é mais usada.
+# SECRET_KEY assina o cookie de sessão: defina uma fixa em produção.
+# SESSION_COOKIE_SECURE=1 com HTTPS.
 # ============================================================
-import hmac
 import secrets
 from datetime import timedelta
 
-ADMIN_EMAIL = (os.environ.get("ADMIN_EMAIL") or "").strip().lower()
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or ""
+_RAW_ADMIN_EMAILS = (os.environ.get("ADMIN_EMAILS") or "") + "," + (os.environ.get("ADMIN_EMAIL") or "")
+ADMIN_EMAILS = {e.strip().lower() for e in _RAW_ADMIN_EMAILS.split(",") if e.strip()}
+SUPABASE_AUTH_URL = re.sub(r"/rest/v1/?$", "", (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/"))
+SUPABASE_AUTH_KEY = os.environ.get("SUPABASE_KEY") or ""
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE") == "1",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    MAX_CONTENT_LENGTH=2 * 1024 * 1024,  # corpo de requisição até 2 MB (imagem de produto vai em base64)
 )
-if not ADMIN_PASSWORD:
-    print("[NAP+] AVISO: ADMIN_PASSWORD não definida. O painel /admin ficará bloqueado até você definir no .env.")
+if not os.environ.get("SECRET_KEY"):
+    print("[NAP+] AVISO: SECRET_KEY não definida. As sessões do painel caem a cada reinício.")
+if os.environ.get("ADMIN_PASSWORD"):
+    print("[NAP+] AVISO: ADMIN_PASSWORD não é mais usada. O login do painel agora é pelo Supabase Auth; remova-a do .env.")
+if not (SUPABASE_AUTH_URL and SUPABASE_AUTH_KEY):
+    print("[NAP+] AVISO: SUPABASE_URL/SUPABASE_KEY ausentes. O login do painel /admin ficará bloqueado.")
 
 _login_fails = {}  # ip -> instantes das últimas tentativas erradas
 _login_lock = threading.Lock()
@@ -55,6 +66,24 @@ _LOGIN_MAX_FAILS, _LOGIN_WINDOW = 5, 300  # 5 erros a cada 5 minutos por IP
 
 def _admin_logged_in():
     return bool(session.get("admin"))
+
+
+def _is_authorized_admin(user):
+    """O usuário autenticado no Supabase tem permissão de administrador?"""
+    email = str(user.get("email") or "").strip().lower()
+    role = (user.get("app_metadata") or {}).get("role")  # app_metadata não pode ser editado pelo próprio usuário
+    return bool(email) and (email in ADMIN_EMAILS or role == "admin")
+
+
+def _supabase_auth(path, body=None, token=None, method="POST"):
+    headers = {"apikey": SUPABASE_AUTH_KEY, "Content-Type": "application/json", "Accept": "application/json"}
+    headers["Authorization"] = f"Bearer {token or SUPABASE_AUTH_KEY}"
+    req = urllib.request.Request(f"{SUPABASE_AUTH_URL}/auth/v1/{path}",
+                                 data=json.dumps(body).encode("utf-8") if body is not None else None,
+                                 headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=10) as res:
+        raw = res.read()
+        return json.loads(raw) if raw else {}
 
 
 @app.before_request
@@ -68,6 +97,17 @@ def _guard_admin():
                 return jsonify({"error": "Faça login no painel para continuar."}), 401
             return redirect(url_for("admin_login"))
     return None
+
+
+@app.before_request
+def _csrf_origin_check():
+    """Defesa extra contra CSRF: requisição que altera dados e vem de OUTRO site é recusada."""
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.path.startswith(("/api/admin/", "/admin")):
+        origin = request.headers.get("Origin")
+        if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+            return jsonify({"error": "Origem não permitida."}), 403
+    return None
+
 
 # --- INÍCIO integração IA NAP+ (proxy confiável) ---
 # Se o Flask rodar ATRÁS de um proxy reverso (nginx, Render, Railway...), request.remote_addr seria o IP do proxy.
@@ -128,6 +168,7 @@ def _ai_rate_limit_check(ip):
 from pathlib import Path
 import re
 from datetime import datetime
+from urllib.parse import urlparse
 
 ADMIN_FILE = Path(os.environ.get("ADMIN_DATA_FILE") or (_BASE_DIR / "data" / "admin_data.json"))
 ADMIN_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -181,8 +222,8 @@ def admin_login():
 
 @app.post("/api/admin/login")
 def admin_login_api():
-    if not ADMIN_PASSWORD:
-        return jsonify({"error": "Painel bloqueado: defina ADMIN_PASSWORD no .env e reinicie o servidor."}), 503
+    if not (SUPABASE_AUTH_URL and SUPABASE_AUTH_KEY):
+        return jsonify({"error": "Painel bloqueado: configure SUPABASE_URL e SUPABASE_KEY no .env e reinicie o servidor."}), 503
     ip = request.remote_addr or "unknown"
     now = time.monotonic()
     with _login_lock:
@@ -190,17 +231,45 @@ def admin_login_api():
         _login_fails[ip] = recent
         if len(recent) >= _LOGIN_MAX_FAILS:
             return jsonify({"error": "Muitas tentativas. Aguarde alguns minutos e tente de novo."}), 429
-    data = request.get_json(silent=True) or {}
-    email_ok = not ADMIN_EMAIL or hmac.compare_digest(str(data.get("email", "")).strip().lower().encode(), ADMIN_EMAIL.encode())
-    pass_ok = hmac.compare_digest(str(data.get("password", "")).encode(), ADMIN_PASSWORD.encode())
-    if not (email_ok and pass_ok):
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    email, password = data.get("email"), data.get("password")
+
+    def fail(msg, code):
         with _login_lock:
             _login_fails.setdefault(ip, []).append(now)
-        return jsonify({"error": "E-mail ou senha incorretos."}), 401
+        return jsonify({"error": msg}), code
+
+    if not isinstance(email, str) or not isinstance(password, str) or not email.strip() or not password \
+            or len(email) > 254 or len(password) > 256:
+        return fail("E-mail ou senha incorretos.", 401)
+    try:
+        auth = _supabase_auth("token?grant_type=password", {"email": email.strip(), "password": password})
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401, 422):
+            return fail("E-mail ou senha incorretos.", 401)
+        if e.code == 429:
+            return jsonify({"error": "Muitas tentativas no serviço de login. Aguarde e tente de novo."}), 429
+        print(f"[NAP+] Supabase Auth respondeu {e.code} no login do painel.")
+        return jsonify({"error": "Serviço de login indisponível. Confira a configuração do Supabase Auth."}), 502
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return jsonify({"error": "Não foi possível falar com o serviço de login (Supabase Auth)."}), 503
+
+    user = auth.get("user") if isinstance(auth, dict) else None
+    token = auth.get("access_token") if isinstance(auth, dict) else None
+    if token:  # só precisávamos confirmar a identidade: encerra no Supabase o token que não vamos guardar
+        try:
+            _supabase_auth("logout?scope=local", token=token)
+        except Exception:
+            pass
+    if not isinstance(user, dict) or not user.get("id"):
+        return fail("E-mail ou senha incorretos.", 401)
+    if not _is_authorized_admin(user):
+        return fail("Esta conta não tem permissão de administrador.", 403)
     with _login_lock:
         _login_fails.pop(ip, None)
     session.clear()
-    session["admin"] = True
+    session["admin"] = {"id": str(user["id"]), "email": str(user.get("email") or "")}
     session.permanent = True
     return jsonify({"success": True})
 
@@ -237,24 +306,84 @@ def _num(value, cast, field):
         return None, f"Valor inválido em {field}."
 
 
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_ICON_RE = re.compile(r"^[a-z0-9-]{1,40}$")
+_IMG_DATA_RE = re.compile(r"^data:image/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$")
+_TEXT_LIMITS = {"name": 120, "brand": 80, "category": 60, "finish": 60, "coverage": 120, "description": 1500}
+
+
+def _clean_text(value, limit, label):
+    text = _CTRL_RE.sub("", str(value if value is not None else "")).strip()
+    if len(text) > limit:
+        return None, f"{label} muito longo (máximo {limit} caracteres)."
+    return text, None
+
+
+def _clean_image(value):
+    """Aceita só caminho interno (/static/...), http(s) ou data:image base64 (sem SVG)."""
+    img = str(value if value is not None else "").strip()
+    if not img:
+        return "", None
+    if len(img) > 700_000:
+        return None, "Imagem grande demais."
+    if img.startswith("data:"):
+        return (img, None) if _IMG_DATA_RE.match(img) else (None, "Formato de imagem inválido.")
+    if re.search(r"[\s\"'<>\\]", img) or len(img) > 2000:
+        return None, "URL da imagem inválida."
+    if img.startswith("/") and not img.startswith("//"):
+        return img, None
+    parsed = urlparse(img)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return img, None
+    return None, "A imagem deve ser um endereço http(s) ou um arquivo enviado."
+
+
 def _product_payload(data, partial):
     """Valida/limpa o corpo enviado pelo painel. Devolve (dados, erro)."""
+    if not isinstance(data, dict):
+        return None, "Corpo da requisição inválido."
     out = {}
-    for key in ["name", "brand", "category", "finish", "coverage", "description", "image", "icon"]:
+    labels = {"name": "Nome", "brand": "Marca", "category": "Categoria", "finish": "Acabamento",
+              "coverage": "Rendimento", "description": "Descrição"}
+    for key, limit in _TEXT_LIMITS.items():
         if key in data:
-            out[key] = str(data[key] if data[key] is not None else "").strip()
+            out[key], err = _clean_text(data[key], limit, labels[key])
+            if err:
+                return None, err
+    for key in ("name", "brand", "category"):
+        if key in out and not out[key]:
+            return None, f"{labels[key]} não pode ficar vazio."
+    if "icon" in data:
+        icon = str(data["icon"] if data["icon"] is not None else "").strip()
+        if icon and not _ICON_RE.match(icon):
+            return None, "Ícone inválido."
+        out["icon"] = icon
+    if "image" in data:
+        out["image"], err = _clean_image(data["image"])
+        if err:
+            return None, err
     for key in ["surface", "environments", "purposes", "tags"]:
         if key in data:
-            out[key] = data[key]
+            raw = data[key]
+            if not isinstance(raw, (list, str)) or (isinstance(raw, str) and len(raw) > 1000) or (isinstance(raw, list) and len(raw) > 50):
+                return None, f"Valor inválido em {key}."
+            items = []
+            for item in to_list(raw):
+                clean, err = _clean_text(item, 60, key)
+                if err:
+                    return None, err
+                if clean:
+                    items.append(clean)
+            out[key] = items[:20]
     if "price" in data:
         out["price"], err = _num(data["price"], float, "preço")
-        if err or out["price"] < 0:
-            return None, err or "O preço não pode ser negativo."
+        if err or not (0 <= out["price"] < 1e9):
+            return None, err or "Preço inválido."
     if "stock" in data:
         out["stock"], err = _num(data["stock"], int, "estoque")
         if err:
             return None, err
-        out["stock"] = max(0, out["stock"])
+        out["stock"] = min(max(0, out["stock"]), 10_000_000)
     if not partial:
         out.setdefault("finish", "Fosco")
         out.setdefault("icon", "paint-roller")
@@ -269,9 +398,9 @@ def admin_products():
 
 @app.post("/api/admin/products")
 def admin_create_product():
-    data=request.get_json(silent=True) or {}
+    data=request.get_json(silent=True)
     required=["name","brand","category","price","stock"]
-    if any(data.get(k) in [None,""] for k in required):
+    if not isinstance(data, dict) or any(str(data.get(k, "")).strip() == "" for k in required):
         return jsonify({"error":"Preencha nome, marca, categoria, preço e estoque."}),400
     payload, err = _product_payload(data, partial=False)
     if err: return jsonify({"error":err}),400
@@ -280,7 +409,7 @@ def admin_create_product():
 
 @app.put("/api/admin/products/<product_id>")
 def admin_update_product(product_id):
-    data=request.get_json(silent=True) or {}
+    data=request.get_json(silent=True)
     payload, err = _product_payload(data, partial=True)
     if err: return jsonify({"error":err}),400
     product=catalog.update(product_id, payload)
@@ -290,9 +419,10 @@ def admin_update_product(product_id):
 
 @app.post("/api/admin/products/<product_id>/stock")
 def admin_adjust_stock(product_id):
-    data=request.get_json(silent=True) or {}
+    data=request.get_json(silent=True)
+    data=data if isinstance(data, dict) else {}
     delta, err = _num(data.get("delta",0), int, "delta")
-    if err: return jsonify({"error":err}),400
+    if err or abs(delta) > 10_000_000: return jsonify({"error":err or "Valor inválido em delta."}),400
     product=catalog.get(product_id, fresh=True)
     if not product: return jsonify({"error":"Produto não encontrado."}),404
     return jsonify(catalog.update(product_id, {"stock": max(0, product["stock"]+delta)}))
@@ -331,13 +461,15 @@ COLLECTIONS = {
 
 
 def _clean_row(cfg, data, partial):
+    if not isinstance(data, dict):
+        return None, "Corpo da requisição inválido."
     out = {}
     for field, kind in cfg["fields"].items():
         if field not in data:
             continue
         value = data[field]
         if kind == _TEXT:
-            out[field] = str(value if value is not None else "").strip()[:200]
+            out[field] = _CTRL_RE.sub("", str(value if value is not None else "")).strip()[:200]
         else:
             num, err = _num(value if value not in (None, "") else 0, int if kind == _INT else float, field)
             if err or num < 0:
@@ -360,7 +492,7 @@ def _register_collection(url, cfg):
         return jsonify(rows())
 
     def create_row():
-        data, err = _clean_row(cfg, request.get_json(silent=True) or {}, partial=False)
+        data, err = _clean_row(cfg, request.get_json(silent=True), partial=False)
         if err:
             return jsonify({"error": err}), 400
         with _ADMIN_LOCK:
@@ -375,7 +507,7 @@ def _register_collection(url, cfg):
         return jsonify(row), 201
 
     def update_row(row_id):
-        data, err = _clean_row(cfg, request.get_json(silent=True) or {}, partial=True)
+        data, err = _clean_row(cfg, request.get_json(silent=True), partial=True)
         if err:
             return jsonify({"error": err}), 400
         with _ADMIN_LOCK:
@@ -445,8 +577,21 @@ def login():
 @app.after_request
 def _no_cache_for_api(response):
     # Preço, estoque e produtos novos têm que chegar na hora: o navegador não guarda respostas da API.
-    if request.path.startswith("/api/"):
+    if request.path.startswith("/api/") or request.path.startswith("/admin"):
         response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.after_request
+def _security_headers(response):
+    # Defesa em profundidade contra XSS/clickjacking. Scripts só do próprio site (sem inline).
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; "
+        "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
     return response
 
 
@@ -483,7 +628,8 @@ def api_product(product_id):
 @app.post("/api/recommend")
 def recommend():
     data = request.get_json(silent=True) or {}
-    problem = data.get("problem", "").strip().lower()
+    problem = data.get("problem", "") if isinstance(data, dict) else ""
+    problem = (problem if isinstance(problem, str) else "").strip().lower()[:500]
 
     if not problem:
         return jsonify({
@@ -557,11 +703,20 @@ def ai_chat():
         resp.headers["Retry-After"] = str(wait)
         return resp
 
-    data = request.get_json(silent=True) or {}
-    payload = json.dumps({
-        "message": data.get("message", ""),
-        "history": data.get("history", []),
-    }).encode("utf-8")
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    message = data.get("message", "")
+    history = data.get("history", [])
+    if not isinstance(message, str) or len(message) > 2000:
+        return jsonify({"message": "Mensagem inválida ou longa demais."}), 400
+    if not isinstance(history, list):
+        return jsonify({"message": "Histórico inválido."}), 400
+    history = [
+        {"role": h["role"], "text": h["text"][:2000]}
+        for h in history[-20:]
+        if isinstance(h, dict) and h.get("role") in ("user", "assistant") and isinstance(h.get("text"), str)
+    ]
+    payload = json.dumps({"message": message, "history": history}).encode("utf-8")
 
     req = urllib.request.Request(
         NAP_AI_URL,
@@ -609,22 +764,26 @@ def ai_chat():
 # Dados de cartão nunca passam por aqui. O CPF/CNPJ é exigido mas não é gravado.
 # ============================================================
 _ORDER_LOCK = threading.Lock()  # um pedido por vez neste processo (evita vender o mesmo estoque duas vezes)
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,200}\.[A-Za-z]{2,}$")
+_MAX_CART_LINES, _MAX_LINE_QTY = 50, 1000
 
 
 @app.post("/api/payment")
 def payment():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
     items = data.get("items", [])
     customer = data.get("customer", {}) if isinstance(data.get("customer"), dict) else {}
 
     if not isinstance(items, list) or not items:
         return jsonify({"success": False, "message": "Carrinho vazio."}), 400
 
-    name = str(customer.get("name", "")).strip()[:120]
+    if len(items) > _MAX_CART_LINES:
+        return jsonify({"success": False, "message": "Itens demais no carrinho."}), 400
+    name = _CTRL_RE.sub("", str(customer.get("name", ""))).strip()[:120]
     email = str(customer.get("email", "")).strip()[:120]
     doc_digits = re.sub(r"\D", "", str(customer.get("document", "")))
-    if not name or not _EMAIL_RE.match(email) or len(doc_digits) not in (11, 14):
+    if not name or re.search(r"[<>]", name) or not _EMAIL_RE.match(email) or len(doc_digits) not in (11, 14):
         return jsonify({"success": False, "message": "Informe nome, e-mail e CPF/CNPJ válidos."}), 400
 
     # Junta linhas repetidas do mesmo produto antes de conferir o estoque.
@@ -633,10 +792,12 @@ def payment():
         if not isinstance(item, dict):
             return jsonify({"success": False, "message": "Item inválido."}), 400
         try:
-            quantity = max(1, int(item.get("quantity", 1)))
+            quantity = int(item.get("quantity", 1))
         except (TypeError, ValueError):
             return jsonify({"success": False, "message": "Quantidade inválida."}), 400
-        key = str(item.get("id"))
+        if isinstance(item.get("quantity"), bool) or not 1 <= quantity <= _MAX_LINE_QTY:
+            return jsonify({"success": False, "message": "Quantidade inválida."}), 400
+        key = str(item.get("id"))[:100]
         wanted[key] = wanted.get(key, 0) + quantity
 
     with _ORDER_LOCK:
@@ -696,4 +857,4 @@ def payment():
 if __name__ == "__main__":
     # debug só com FLASK_DEBUG=1: o depurador do Werkzeug não pode ficar ligado por padrão
     # agora que o app tem credenciais do banco no ambiente.
-    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")

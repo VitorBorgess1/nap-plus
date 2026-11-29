@@ -13,7 +13,7 @@ const money = n => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', c
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-const fdate = d => d ? d.split('-').reverse().join('/') : '—';
+const fdate = d => d ? esc(String(d).split('-').reverse().join('/')) : '—';
 const ic = n => `<svg class="ic" aria-hidden="true"><use href="#i-${n}"></use></svg>`;
 const slug = s => norm(s).replace(/\s+/g, '-');
 
@@ -81,8 +81,8 @@ function confirmBox(msg, ok, label = 'Excluir') {
   openModal(`<h2>Confirmar</h2><p>${esc(msg)}</p><div class="form"><div class="acts2"><button class="btn ghost" data-act="close">Cancelar</button><button class="btn danger" id="yes">${label}</button></div></div>`);
   $('#yes').onclick = () => { closeModal(); ok(); };
 }
-const stBadge = s => `<span class="st st-${slug(s)}">${esc(s)}</span>`;
-const stSelect = (key, r) => `<select class="st st-${slug(r.status)}" data-status="${key}" data-id="${esc(r.id)}" aria-label="Status">${selOpts(E[key].statuses, r.status)}</select>`;
+const stBadge = s => `<span class="st st-${esc(slug(s))}">${esc(s)}</span>`;
+const stSelect = (key, r) => `<select class="st st-${esc(slug(r.status))}" data-status="${key}" data-id="${esc(r.id)}" aria-label="Status">${selOpts(E[key].statuses, r.status)}</select>`;
 const actions = (key, id) => `<td class="acts"><button class="ib" data-act="edit" data-e="${key}" data-id="${esc(id)}" aria-label="Editar" title="Editar">${ic('pencil')}</button><button class="ib del" data-act="del" data-e="${key}" data-id="${esc(id)}" aria-label="Excluir" title="Excluir">${ic('trash-2')}</button></td>`;
 
 function form(title, fields, vals, onSave, extra = '') {
@@ -121,7 +121,7 @@ function stats() {
 }
 
 /* ---------- visão geral ---------- */
-const stepper = p => `<div class="step"><button data-act="stock" data-id="${p.id}" data-d="-1" aria-label="Saída de 1 unidade" title="Saída (Shift = 10)">${ic('minus')}</button><input type="number" min="0" value="${p.stock}" data-qty="${p.id}" aria-label="Quantidade em estoque"><button data-act="stock" data-id="${p.id}" data-d="1" aria-label="Entrada de 1 unidade" title="Entrada (Shift = 10)">${ic('plus')}</button></div>`;
+const stepper = p => `<div class="step"><button data-act="stock" data-id="${esc(p.id)}" data-d="-1" aria-label="Saída de 1 unidade" title="Saída (Shift = 10)">${ic('minus')}</button><input type="number" min="0" value="${Number(p.stock) || 0}" data-qty="${esc(p.id)}" aria-label="Quantidade em estoque"><button data-act="stock" data-id="${esc(p.id)}" data-d="1" aria-label="Entrada de 1 unidade" title="Entrada (Shift = 10)">${ic('plus')}</button></div>`;
 function renderDash() {
   const s = stats();
   const K = [
@@ -149,7 +149,7 @@ function renderInv() {
   $('#inv-table').innerHTML = `<thead><tr><th>Produto</th><th>Categoria</th><th>Preço (R$)</th><th>Estoque</th><th>Situação</th><th></th></tr></thead><tbody>${PS.loading ? `<tr><td colspan="6" class="empty">Carregando produtos do banco…</td></tr>` : PS.error ? `<tr><td colspan="6" class="empty">Não foi possível carregar os produtos: ${esc(PS.error)} <button class="btn ghost" data-act="retry-products">Tentar de novo</button></td></tr>` : rows.map(p => `<tr>
     <td><div class="prod"><div class="thumb">${p.image ? `<img src="${esc(p.image)}" alt="">` : ''}</div><div><b>${esc(p.name)}</b><small>${esc(p.brand)}</small></div></div></td>
     <td>${esc(p.category)}</td>
-    <td><input class="cell" type="number" step="0.01" min="0" value="${Number(p.price).toFixed(2)}" data-price="${p.id}" aria-label="Preço"></td>
+    <td><input class="cell" type="number" step="0.01" min="0" value="${Number(p.price).toFixed(2)}" data-price="${esc(p.id)}" aria-label="Preço"></td>
     <td>${stepper(p)}</td>
     <td>${stBadge(p.stock === 0 ? 'Zerado' : p.stock <= LOW ? 'Baixo' : 'Normal')}</td>${actions('products', p.id)}</tr>`).join('') || `<tr><td colspan="6" class="empty">Nenhum produto encontrado.</td></tr>`}</tbody>`;
   $$('.thumb', $('#inv-table')).forEach(t => { if (!t.firstElementChild) t.innerHTML = ic('image'); });
@@ -200,7 +200,7 @@ function renderList(key) {
 function renderSuppliers() {
   const col = ['orange', 'blue', 'green', 'purple', 'pink', 'yellow'];
   $('#sec-fornecedores').innerHTML = `<div class="bar"><button class="btn" data-act="new" data-e="suppliers">${ic('plus')}Novo fornecedor</button></div><div class="cards">${db.suppliers.map((s, i) => `<article class="sup"><div class="t"><div class="av" style="--c:var(--${col[i % 6]})">${esc(s.name.slice(0, 1).toUpperCase())}</div><div><h3>${esc(s.name)}</h3><small>${esc(s.contact || '')}</small></div><span class="acts" style="margin-left:auto">${actions('suppliers', s.id).replace(/<\/?td[^>]*>/g, '')}</span></div>
-  ${s.email ? `<p>${ic('mail')}${esc(s.email)}</p>` : ''}${s.phone ? `<p>${ic('phone')}${esc(s.phone)}</p>` : ''}<div class="lead">Prazo médio de entrega<b>${s.lead} dia${s.lead === 1 ? '' : 's'}</b></div></article>`).join('') || '<div class="empty">Nenhum fornecedor cadastrado.</div>'}</div>`;
+  ${s.email ? `<p>${ic('mail')}${esc(s.email)}</p>` : ''}${s.phone ? `<p>${ic('phone')}${esc(s.phone)}</p>` : ''}<div class="lead">Prazo médio de entrega<b>${Number(s.lead) || 0} dia${s.lead === 1 ? '' : 's'}</b></div></article>`).join('') || '<div class="empty">Nenhum fornecedor cadastrado.</div>'}</div>`;
 }
 
 function renderAll() {

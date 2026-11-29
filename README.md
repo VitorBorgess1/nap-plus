@@ -1,6 +1,6 @@
 # NAP+
 
-Plataforma web para a **NAP Tintas** — apresentação institucional, catálogo de produtos, compras online com processamento de pagamentos e um módulo de recomendação por inteligência artificial.
+Plataforma web para a **NAP Tintas** — apresentação institucional, catálogo de produtos, registro de pedidos online e um módulo de recomendação por inteligência artificial. **Projeto em desenvolvimento: veja "Estado atual" para o que já funciona e o que ainda não existe.**
 
 > Projeto Integrador — Uniso — 2º Semestre de 2026
 
@@ -8,7 +8,7 @@ Plataforma web para a **NAP Tintas** — apresentação institucional, catálogo
 
 Desenvolver um site para a NAP Tintas que apresente a empresa, ofereça uma plataforma de compras online integrada ao estoque, e conte com um módulo de IA capaz de identificar o problema ou ocasião relatado pelo cliente e recomendar o produto mais adequado, com opções de marca e valor conforme disponibilidade em estoque.
 
-## Escopo
+## Escopo (planejado no TAP)
 
 - Site institucional da NAP Tintas
 - Área de apresentação e consulta de produtos
@@ -20,6 +20,22 @@ Desenvolver um site para a NAP Tintas que apresente a empresa, ofereça uma plat
 - Banco de dados para produtos, clientes, pedidos e estoque
 
 Fora de escopo nesta etapa: app mobile nativo, entrega física dos produtos, gestão de logística/transportadoras, emissão fiscal própria, atendimento humano automatizado por IA.
+
+## Estado atual (o que existe de fato)
+
+**Implementado**
+- Site institucional, catálogo com busca/filtros e carrinho (no navegador).
+- Catálogo e estoque no **Supabase**, compartilhados por site, painel e IA.
+- Checkout que **registra o pedido** (valida estoque, reserva as unidades e cria o pedido como "Aguardando pagamento").
+- Assistente de IA (Gemini) que recomenda produtos do catálogo com estoque (serviço `IA-NAP`, Node.js).
+- Painel `/admin` com login real via Supabase Auth: produtos/estoque (no Supabase) e cadastros manuais de pedidos, ordens de compra, expedições e fornecedores (arquivo `data/admin_data.json`).
+
+**Ainda NÃO implementado**
+- **Pagamentos:** não há gateway nem cobrança. O pagamento é combinado com o cliente fora do sistema e o status é alterado manualmente no painel.
+- **Clientes:** não há cadastro, banco de clientes nem login real de cliente (a tela `/login` é só demonstração visual).
+- **Pedidos:** ficam em arquivo JSON no servidor, não em banco de dados.
+- **Logística:** "Expedições" é um registro manual; não há integração com transportadoras, cálculo de frete nem rastreio.
+- Emissão fiscal e app mobile.
 
 ## Equipe
 
@@ -42,18 +58,20 @@ Fora de escopo nesta etapa: app mobile nativo, entrega física dos produtos, ges
 
 ## Stack
 
-_A definir com o time._ Este README será atualizado assim que a stack for confirmada (banco de dados, framework de backend, framework de frontend, gateway de pagamento e abordagem de IA).
+Python + Flask (backend e páginas), HTML/CSS/JavaScript (frontend), Supabase (catálogo, estoque e autenticação do painel), Node.js + Google Gemini (módulo de IA em `nap_tintas_frontend/IA-NAP`). Gateway de pagamento: **a definir**.
 
 ## Estrutura do repositório
 
 ```
 nap-plus/
 ├── README.md
-├── docs/            # TAP, atas, documentação do projeto
-├── frontend/
-├── backend/
-├── pagamentos/
-└── ia-recomendacao/
+└── nap_tintas_frontend/
+    ├── app.py, catalog.py      # Flask, APIs e catálogo (Supabase)
+    ├── templates/, static/     # páginas, CSS e JS
+    ├── IA-NAP/                 # serviço de IA (Node.js)
+    ├── data/                   # products.json (só dev) e admin_data.json (não versionado)
+    ├── tests/                  # testes automatizados
+    └── README.md               # como executar e detalhes técnicos
 ```
 
 ## Como contribuir (equipe interna)
