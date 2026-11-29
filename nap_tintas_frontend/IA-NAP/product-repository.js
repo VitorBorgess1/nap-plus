@@ -196,6 +196,8 @@ class SupabaseProductRepository {
         if (stockByProduct?.has(pid)) return normalizeProduct({ ...r, stock: stockByProduct.get(pid) });
         const own = pick(r, ["stock", "estoque", "quantity", "quantidade", "qtd"]);
         if (own !== undefined && own !== null) return normalizeProduct(r);
+        // Com tabela de estoque em uso, produto sem linha nela NÃO tem estoque: 0 (nunca recomendar como disponível).
+        if (stockByProduct) return normalizeProduct({ ...r, stock: 0 });
         return normalizeProduct({ ...r, stock: this.untrackedStock });
       });
     this.cache = { at: Date.now(), products };
