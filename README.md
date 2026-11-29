@@ -42,7 +42,7 @@ Fora de escopo nesta etapa: app mobile nativo, entrega física dos produtos, ges
 | Nome | Papel |
 |---|---|
 | Vitor Borges dos Santos | Scrum Master / Líder do Projeto |
-| Jean Cristian Hertz | Scrum Master |
+| Jean Cristian Hertz | Desenvolvedor - Módulo IA NAP+ |
 | Pedro Carvalho Reiss | Product Owner |
 | Bruno Fortes | Desenvolvedor — Pagamentos e Integrações |
 | Lucas Firmino Rocha  | Desenvolvedor — Backend / Banco de Dados |
