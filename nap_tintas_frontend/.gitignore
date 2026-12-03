@@ -1,9 +1,15 @@
 .venv/
+venv/
 __pycache__/
 *.pyc
 .env
+.env.*
+!.env.example
+*.pem
+*.key
 instance/
 .vscode/
 .idea/
-.env
+node_modules/
 data/admin_data.json
+data/*.tmp

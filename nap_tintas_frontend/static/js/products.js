@@ -5,11 +5,17 @@
 
 let products = [];
 
-function handleProductImageError(img, iconName = "palette") {
+function handleProductImageError(img) {
     const frame = img.closest(".product-image-frame");
     if (!frame) return;
-    frame.innerHTML = `<div class="product-image-placeholder"><span>${icon(iconName)}</span></div>`;
+    frame.innerHTML = `<div class="product-image-placeholder"><span>${icon(safeIconName(img.dataset.icon))}</span></div>`;
 }
+
+// Imagem que falha ao carregar vira o ícone do produto (o evento "error" não borbulha: usa captura).
+document.addEventListener("error", event => {
+    const img = event.target;
+    if (img && img.tagName === "IMG" && img.closest(".product-image-frame")) handleProductImageError(img);
+}, true);
 
 function normalize(value) {
     return (value || "").toString().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -52,26 +58,35 @@ function renderProducts() {
     active.textContent = activeParts.length ? `Filtros ativos — ${activeParts.join(" · ")}` : "";
 
     if (!filtered.length) {
-        grid.innerHTML = `<div class="empty-catalog"><div>${icon("search-x")}</div><h3>Nenhum produto encontrado</h3><p>Tente outro termo ou limpe os filtros. Se preferir, use o recomendador para descobrir o produto ideal.</p><button class="btn btn-primary" type="button" onclick="resetFilters()">Limpar filtros</button></div>`;
+        grid.innerHTML = `<div class="empty-catalog"><div>${icon("search-x")}</div><h3>Nenhum produto encontrado</h3><p>Tente outro termo ou limpe os filtros. Se preferir, use o recomendador para descobrir o produto ideal.</p><button class="btn btn-primary" type="button" id="empty-reset">Limpar filtros</button></div>`;
+        document.getElementById("empty-reset").addEventListener("click", resetFilters);
         return;
     }
 
-    grid.innerHTML = filtered.map(product => `
+    grid.innerHTML = filtered.map(product => {
+        const iconName = safeIconName(product.icon);
+        const imageUrl = safeImageUrl(product.image);
+        const visual = imageUrl
+            ? `<div class="product-image-frame"><img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(product.name)}" data-icon="${escapeHtml(iconName)}" loading="lazy" referrerpolicy="no-referrer"></div>`
+            : `<div class="product-image-placeholder"><span>${icon(iconName)}</span></div>`;
+        const tags = [...(product.surface || []).slice(0, 2), ...(product.environments || []).slice(0, 2)]
+            .map(tag => `<span>${escapeHtml(tag)}</span>`).join("");
+        const stock = Number(product.stock) || 0;
+        const price = Number(product.price) || 0;
+        return `
         <article class="product-card">
-            <div class="product-visual ${product.image ? "has-product-image" : ""}">${product.image ? `<div class="product-image-frame"><img src="${product.image}" alt="${product.name}" loading="lazy" referrerpolicy="no-referrer" onerror="handleProductImageError(this, '${product.icon || "palette"}')"></div>` : `<div class="product-image-placeholder"><span>${icon(product.icon || "palette")}</span></div>`}<small>${product.category}</small></div>
+            <div class="product-visual ${imageUrl ? "has-product-image" : ""}">${visual}<small>${escapeHtml(product.category)}</small></div>
             <div class="product-info">
-                <span class="product-brand">${product.brand}</span>
-                <h3>${product.name}</h3>
-                <p class="product-description">${product.description}</p>
-                <div class="product-tags">
-                    ${(product.surface || []).slice(0, 2).map(tag => `<span>${tag}</span>`).join("")}
-                    ${(product.environments || []).slice(0, 2).map(tag => `<span>${tag}</span>`).join("")}
-                </div>
-                <div class="product-meta"><span>${product.finish}</span><span>${product.stock} em estoque</span></div>
-                <div class="product-price">${money(product.price)}</div>
-                <button class="btn btn-primary full-width" data-product-id="${String(product.id).replace(/[&<>"']/g, "")}" onclick="addProduct(this.dataset.productId)">Adicionar ao carrinho</button>
+                <span class="product-brand">${escapeHtml(product.brand)}</span>
+                <h3>${escapeHtml(product.name)}</h3>
+                <p class="product-description">${escapeHtml(product.description)}</p>
+                <div class="product-tags">${tags}</div>
+                <div class="product-meta"><span>${escapeHtml(product.finish)}</span><span>${stock} em estoque</span></div>
+                <div class="product-price">${money(price)}</div>
+                <button class="btn btn-primary full-width" type="button" data-product-id="${escapeHtml(product.id)}">Adicionar ao carrinho</button>
             </div>
-        </article>`).join("");
+        </article>`;
+    }).join("");
 }
 
 function scrollToProducts() {
@@ -150,6 +165,10 @@ function addProduct(id) {
 document.addEventListener("DOMContentLoaded", () => {
     loadProducts();
     startAutoRefresh();
+    document.getElementById("product-grid").addEventListener("click", event => {
+        const button = event.target.closest("[data-product-id]");
+        if (button) addProduct(button.dataset.productId);
+    });
     document.getElementById("search-input").addEventListener("input", renderProducts);
     document.getElementById("category-filter").addEventListener("change", renderProducts);
     document.getElementById("finish-filter").addEventListener("change", renderProducts);
