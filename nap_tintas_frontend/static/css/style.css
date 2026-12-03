@@ -1,4 +1,3 @@
-
 :root {
     --ink: #202027;
     --muted: #6d6d7a;
@@ -539,6 +538,9 @@ textarea::placeholder { color: #a7a1bd; }
 .mini-product small { color: var(--yellow); }
 .mini-product h3 { margin: 5px 0; }
 .mini-product p { color: #c5c2d2; }
+.mini-product strong { display: block; margin-top: 8px; }
+.mini-product-btn { width: 100%; margin-top: 12px; }
+.mini-product-btn:disabled { background: #5a5470; color: #d8d4e6; cursor: not-allowed; transform: none; box-shadow: none; }
 
 .category-strip {
     display: flex;

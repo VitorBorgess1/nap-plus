@@ -3,6 +3,48 @@
    ============================================================ */
 
 let aiHistory = [];
+let aiProducts = [];   // produtos do último resultado da IA (o clique no botão busca o produto aqui)
+
+// Aviso rápido (mesmo visual da página de produtos). Cria o #toast se a página não tiver.
+function showToast(message) {
+    let toast = document.getElementById("toast");
+    if (!toast) {
+        toast = document.createElement("div");
+        toast.id = "toast";
+        toast.className = "toast";
+        document.body.appendChild(toast);
+    }
+    toast.textContent = message;
+    toast.classList.add("show");
+    clearTimeout(showToast.timer);
+    showToast.timer = setTimeout(() => toast.classList.remove("show"), 1800);
+}
+
+// Só dá para comprar produto com preço cadastrado e estoque. Do contrário o botão fica desabilitado.
+function cartButtonHtml(product) {
+    const price = Number(product.price);
+    const stock = Number(product.stock);
+    if (!(price > 0)) return `<button class="btn btn-primary mini-product-btn" type="button" disabled>Consulte a equipe NAP</button>`;
+    if (!(stock > 0) || product.available === false) return `<button class="btn btn-primary mini-product-btn" type="button" disabled>Sem estoque</button>`;
+    return `<button class="btn btn-primary mini-product-btn" type="button" data-product-id="${escapeHtml(product.id)}">Adicionar ao carrinho</button>`;
+}
+
+// Usa o MESMO carrinho da página de produtos (addToCart do common.js, localStorage "nap_tintas_cart").
+function addAiProductToCart(id) {
+    const product = aiProducts.find(p => String(p.id) === String(id));
+    if (!product) return;
+    const price = Number(product.price);
+    const stock = Number(product.stock);
+    if (!(price > 0) || !(stock > 0) || product.available === false) return;
+
+    const inCart = getCart().find(item => String(item.id) === String(product.id));
+    if (inCart && inCart.quantity >= stock) {
+        showToast(`${product.name}: só há ${stock} em estoque.`);
+        return;
+    }
+    addToCart({ id: product.id, name: product.name, price });
+    showToast(`${product.name} adicionado ao carrinho.`);
+}
 
 // [CATÁLOGO NOVO] Com preço cadastrado mostra o valor; sem preço (0/vazio no banco) manda consultar a equipe, nunca "R$ 0,00".
 function formatPrice(price) {
@@ -16,6 +58,12 @@ async function getRecommendations() {
     const button = document.getElementById("recommend-btn");
 
     if (!input || !result || !button) return;
+
+    // Clique no botão de um card da IA (um só ouvinte para todos os cards, mesmo os criados depois).
+    result.addEventListener("click", event => {
+        const addButton = event.target.closest("[data-product-id]");
+        if (addButton && !addButton.disabled) addAiProductToCart(addButton.dataset.productId);
+    });
 
     // [ENTER PARA ENVIAR] Enter envia a mensagem; Shift+Enter continua pulando linha na caixa de texto.
     input.addEventListener("keydown", (event) => {
@@ -99,6 +147,7 @@ async function getRecommendations() {
             // ====================================================
 
             const products = data.products || [];
+            aiProducts = products;
 
             if (products.length) {
                 html += products.map(product => `
@@ -114,6 +163,8 @@ async function getRecommendations() {
                         <strong>
                             ${formatPrice(product.price)}
                         </strong>
+
+                        ${cartButtonHtml(product)}
                     </article>
                 `).join("");
             }
@@ -156,4 +207,4 @@ async function getRecommendations() {
 document.addEventListener(
     "DOMContentLoaded",
     getRecommendations
-);
+);

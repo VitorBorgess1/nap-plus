@@ -25,7 +25,9 @@ function updateCartCount() {
 
 function addToCart(product) {
     const cart = getCart();
-    const existing = cart.find(item => item.id === product.id);
+    // O id pode ser número ou texto (uuid) conforme a origem (catálogo ou IA): compara sempre como texto,
+    // senão o mesmo produto viraria duas linhas no carrinho.
+    const existing = cart.find(item => String(item.id) === String(product.id));
 
     if (existing) {
         existing.quantity += 1;
