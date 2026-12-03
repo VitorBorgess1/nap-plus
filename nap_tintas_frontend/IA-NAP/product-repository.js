@@ -58,6 +58,12 @@ function extractDetails(row) {
   for (const [key, value] of Object.entries(row)) {
     if (KNOWN_COLUMNS.has(key) || value === null || value === undefined || value === "") continue;
     if (Array.isArray(value) && !value.length) continue;
+    // [CORREÇÃO] Cores sempre viram lista limpa (a coluna pode vir como texto '["Azul","Gelo"]'): sem aspas/colchetes e sem corte de 500 caracteres.
+    if (["cor", "cores", "color", "colors"].includes(key)) {
+      const list = toList(value);
+      if (list.length) details[key] = list;
+      continue;
+    }
     details[key] = typeof value === "string" ? value.slice(0, 500) : value;
   }
   return details;

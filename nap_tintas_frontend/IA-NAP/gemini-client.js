@@ -28,11 +28,12 @@ function parseJsonText(text) {
 // Cria o cliente. "fetchImpl" permite trocar o fetch nos testes (sem chamar a internet).
 // timeoutMs: desiste de uma chamada travada após 20s (para o modelo reserva assumir logo).
 // retryDelayMs: espera antes de tentar de novo quando o Gemini está sobrecarregado (503) ou com limite (429).
-function createGeminiClient({ apiKey, model, fallbackModel, timeoutMs = 20000, retryDelayMs = 1500, fetchImpl = fetch }) {
+// minAttemptMs: com um "deadline" (hora limite), não começa nova tentativa/modelo reserva se sobrar menos que isso.
+function createGeminiClient({ apiKey, model, fallbackModel, timeoutMs = 20000, retryDelayMs = 1500, minAttemptMs = 1500, fetchImpl = fetch }) {
   // Faz UMA chamada a UM modelo.
-  async function callModel(modelName, { system, contents, temperature, schema }) {
+  async function callModel(modelName, { system, contents, temperature, schema }, limitMs = timeoutMs) {
     const controller = new AbortController(); // permite cancelar se demorar demais
-    const timer = setTimeout(() => controller.abort(), timeoutMs); // cancela após o tempo limite
+    const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(timeoutMs, limitMs))); // cancela após o tempo limite (o menor entre o da chamada e o que sobra do total)
     try {
       const response = await fetchImpl(`${ENDPOINT}/${modelName}:generateContent`, {
         method: "POST",
@@ -74,14 +75,16 @@ function createGeminiClient({ apiKey, model, fallbackModel, timeoutMs = 20000, r
   }
 
   // Chamada ao modelo principal com UMA nova tentativa se ele estiver sobrecarregado (picos de demanda são passageiros).
-  async function callWithRetry(modelName, args) {
+  // [CORREÇÃO] "left" = quanto tempo ainda sobra do teto total (Infinity se não houver deadline: comportamento antigo).
+  async function callWithRetry(modelName, args, left) {
     try {
-      return await callModel(modelName, args);
+      return await callModel(modelName, args, left());
     } catch (err) {
       if (err.status !== 503 && err.status !== 429) throw err;
+      if (left() < retryDelayMs + minAttemptMs) throw err; // sem tempo para outra tentativa: desiste já
       console.warn(`[IA-NAP] Modelo "${modelName}" sobrecarregado (HTTP ${err.status}); tentando de novo...`);
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
-      return await callModel(modelName, args);
+      return await callModel(modelName, args, left());
     }
   }
 
@@ -90,17 +93,19 @@ function createGeminiClient({ apiKey, model, fallbackModel, timeoutMs = 20000, r
 
   return {
     // Pede ao Gemini uma resposta em JSON; tenta o modelo reserva se o principal falhar.
-    async generateJson({ system, contents, temperature = 0.2, schema }) {
+    // deadline (opcional) = hora limite em ms (Date.now() + tempo). Garante que retry + modelo reserva nunca passem dela.
+    async generateJson({ system, contents, temperature = 0.2, schema, deadline }) {
       if (!apiKey) throw new GeminiError("GEMINI_API_KEY não configurada no .env da IA-NAP.", 503);
+      const left = () => (Number.isFinite(deadline) ? deadline - Date.now() : Infinity);
       try {
-        return await callWithRetry(model, { system, contents, temperature, schema });
+        return await callWithRetry(model, { system, contents, temperature, schema }, left);
       } catch (err) {
         // [DIAGNÓSTICO] Mostra no terminal (npm start) a causa real do erro do Gemini
         // (ex.: "HTTP 404" = nome de modelo inválido/sem acesso, "HTTP 429" = cota excedida).
         console.warn(`[IA-NAP] Falha no modelo "${model}": ${err.message}`);
-        if (fallbackModel && fallbackModel !== model && canFallback(err)) {
+        if (fallbackModel && fallbackModel !== model && canFallback(err) && left() >= minAttemptMs) {
           try {
-            return await callModel(fallbackModel, { system, contents, temperature, schema }); // segunda chance
+            return await callModel(fallbackModel, { system, contents, temperature, schema }, left()); // segunda chance (só com o tempo que sobra)
           } catch (err2) {
             console.warn(`[IA-NAP] Falha no modelo reserva "${fallbackModel}": ${err2.message}`);
             throw err2;

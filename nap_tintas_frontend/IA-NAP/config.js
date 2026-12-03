@@ -37,6 +37,10 @@ const config = {
     process.env.PRODUCTS_FILE || path.join(__dirname, "..", "data", "products.json"),
   // Cópia de segurança dos produtos, usada se o arquivo acima não existir.
   productsTestFile: path.join(__dirname, "products-test.json"),
+  // Teto de tempo TOTAL de uma conversa com o Gemini (as 2 etapas, retries e modelo reserva). O Flask espera até 90s.
+  chatBudgetMs: Number(process.env.CHAT_BUDGET_MS) || 25000,
+  // Se, depois da etapa 1, sobrar menos que isso, a etapa 2 é pulada e a resposta sai com os produtos reais e texto padrão.
+  minStage2Ms: Number(process.env.MIN_STAGE2_MS) || 5000,
   // Máximo de produtos mostrados por resposta.
   maxRecommendations: 4,
   // Tamanho máximo da mensagem do cliente (mesmo limite do textarea do site).

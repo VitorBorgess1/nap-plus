@@ -46,9 +46,9 @@ test("Supabase: junta produtos com a tabela de estoque (produto_id/quantidade)",
     calls.push(url);
     return { ok: true, status: 200, json: async () => (url.includes("/estoque?") ? estoque : produtos), text: async () => "" };
   };
-  const repo = new SupabaseProductRepository({ url: "https://x.supabase.co", key: "k", table: "produtos", stockTable: "estoque", fetchImpl });
+  const repo = new SupabaseProductRepository({ url: "https://x.supabase.co", key: "k", table: "produtos", stockTable: "estoque", untrackedStock: 0, fetchImpl });
   const list = await repo.listAll();
-  assert.deepEqual(list.map((p) => p.stock), [12, 0, 0], "sem linha no estoque = 0");
+  assert.deepEqual(list.map((p) => p.stock), [12, 0, 0], "sem linha no estoque = 0 (quando SUPABASE_UNTRACKED_STOCK=0)");
   assert.equal(calls.length, 2);
   assert.deepEqual(list[0].details, {}, "colunas de estoque não viram características");
 });

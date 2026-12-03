@@ -79,20 +79,27 @@ function normalizeNeed(raw, vocabulary) {
   // Trava: se o cliente já deu um dado que identifica produtos (problema, nome do produto ou termos que existem no
   // catálogo), a IA recomenda direto. Modelos mais simples às vezes pedem "mais informações" sem necessidade.
   const h = need.catalog_hints;
-  const hasSpecifics = Boolean(need.problem || need.product_name || h.categories.length || h.purposes.length || h.tags.length);
+  // [CORREÇÃO] Só a CATEGORIA (ex.: "Tinta acrílica" para "preciso de uma tinta boa") não basta: precisa vir junto com ambiente/superfície.
+  const hasSpecifics = Boolean(
+    need.problem || need.product_name || h.purposes.length || h.tags.length ||
+    (h.categories.length && (need.environment || need.surface || h.surfaces.length || h.environments.length))
+  );
   if (need.needs_more_information && hasSpecifics) need.needs_more_information = false;
   return need;
 }
 
 // Dados enxutos de um produto que vão para o Gemini (só o que ele precisa para explicar).
-function toFacts(entry) {
+const COLOR_KEYS = ["cor", "cores", "color", "colors"];
+function toFacts(entry, showColors = true) {
   const p = entry.product;
+  // [CORREÇÃO] Sem o cliente falar de cor, a lista de cores não vai para o Gemini (ele citava 2 cores soltas, como se fossem as únicas).
+  const details = showColors ? p.details : Object.fromEntries(Object.entries(p.details || {}).filter(([k]) => !COLOR_KEYS.includes(normalizeText(k))));
   return {
     id: p.id, name: p.name, brand: p.brand, category: p.category, finish: p.finish,
     price: hasPrice(p) ? p.price : null, price_text: hasPrice(p) ? brl(p.price) : NO_PRICE_TEXT,
     coverage: p.coverage, description: cleanDescription(p.description), // descrição limpa: sem códigos/notas internas
     stock_units: p.stock, surface: p.surface, tags: p.tags,
-    details: p.details, // colunas extras do Supabase (ex.: secagem, diluição, cores...)
+    details, // colunas extras do Supabase (ex.: secagem, diluição; as cores só quando o cliente tocou no assunto)
     environments: p.environments, purposes: p.purposes,
     compatibility: entry.compatibility, match_reasons: entry.reasons, notes: entry.notes,
     within_budget: entry.within_budget,
@@ -164,6 +171,10 @@ function containsLink(message) {
 function createNapAI({ llm, repository, config }) {
   return {
     async chat({ message, history }) {
+      // [CORREÇÃO] Teto de tempo TOTAL da conversa (config.chatBudgetMs). Sem ele, 429/503 + retry + modelo reserva somavam 40s+ por resposta.
+      const budgetMs = Number(config.chatBudgetMs) > 0 ? Number(config.chatBudgetMs) : 0;
+      const deadline = budgetMs ? Date.now() + budgetMs : undefined;
+      const minStage2Ms = Number(config.minStage2Ms) > 0 ? Number(config.minStage2Ms) : 0;
       const text = String(message || "").trim().slice(0, config.maxMessageLength); // mensagem limpa e limitada
       if (!text) {
         const err = new Error("Mensagem vazia."); // erro de validação
@@ -182,6 +193,7 @@ function createNapAI({ llm, repository, config }) {
           contents: toGeminiContents(cleanHistory, text),
           temperature: 0.1, // interpretação precisa ser estável
           schema: INTERPRET_SCHEMA, // [CORREÇÃO] força o formato da resposta
+          deadline, // teto de tempo total
         });
         need = normalizeNeed(rawNeed, vocabulary); // valida o JSON recebido
       } catch (err) {
@@ -247,20 +259,28 @@ function createNapAI({ llm, repository, config }) {
       }
 
       // ---------- ETAPA 2: Gemini escreve a resposta com dados reais ----------
+      // Cores só entram na conversa se o cliente pediu cor, citou um produto ou falou de cor/tom nesta mensagem.
+      const showColors = Boolean(need.color || need.product_name || /\b(cor|cores|tom|tons|tonalidade|tonalidades)\b/i.test(text));
       const facts = {
         customer_need: need,
-        available_products: found.available.map(toFacts),
+        available_products: found.available.map((e) => toFacts(e, showColors)),
         unavailable_products: found.unavailable.map((u) => ({ id: u.product.id, name: u.product.name, brand: u.product.brand, reason: "sem estoque no momento" })),
         limitations,
       };
       let messageText;
       let chosen = found.available;
-      try {
+      // [CORREÇÃO] Pouco tempo sobrando depois da etapa 1: nem chama o Gemini, responde já com os produtos reais.
+      const noTimeForStage2 = Boolean(deadline) && deadline - Date.now() < minStage2Ms;
+      if (noTimeForStage2) {
+        console.warn("[IA-NAP] Pouco tempo sobrando: etapa 2 pulada, usando mensagem padrão.");
+        messageText = buildFallbackMessage(result);
+      } else try {
         const out = await llm.generateJson({
           system: RESPOND_SYSTEM,
           contents: [{ role: "user", parts: [{ text: `Mensagem do cliente: """${quoteForPrompt(text)}"""\n\nDADOS REAIS DO SISTEMA:\n${JSON.stringify(facts)}` }] }],
           temperature: 0.4,
           schema: RESPOND_SCHEMA, // [CORREÇÃO] força o formato { message, recommended_ids }
+          deadline, // teto de tempo total
         });
         messageText = typeof out?.message === "string" ? out.message.trim() : "";
         // Só aceita ids que existem entre os DISPONÍVEIS (o Gemini não consegue "criar" produto).

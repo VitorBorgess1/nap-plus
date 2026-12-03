@@ -157,6 +157,7 @@ function scoreProduct(product, need) {
   const hints = need.catalog_hints || {};
   let score = 0; // pontuação total
   const reasons = []; // motivos legíveis (enviados ao Gemini para explicar)
+  let genericEnvPoints = 0; // [CORREÇÃO] pontos vindos só do ambiente GENÉRICO (Interior/Exterior): sozinhos não provam que o produto serve
   const notes = []; // avisos de possível incompatibilidade (também enviados ao Gemini)
 
   // Termos livres que o cliente/IA citou (problema, superfície etc.).
@@ -193,9 +194,18 @@ function scoreProduct(product, need) {
   const productEnvTypes = product.environments.map((e) => inferEnvironmentType({ environment: e })).filter(Boolean);
   const typeHit = Boolean(envType) && productEnvTypes.includes(envType);
   const envHit = countMatches(wantedEnvs, product.environments) > 0 || typeHit;
+  // [CORREÇÃO] Local citado EXPLICITAMENTE no cadastro (ex.: "Quarto", "Fachada", "Portão") vale +2 e conta como evidência real,
+  // então produtos que listam o cômodo pedido passam na frente dos que só dizem "Interior"/"Exterior".
+  const specificEnvs = wantedEnvs.filter((e) => !GENERIC_ENVS.includes(normalizeText(e)));
+  const specificEnvHit = specificEnvs.some((w) => product.environments.some((f) => termsMatch(w, f)));
   if (envHit) {
     score += 3;
+    if (!specificEnvHit) genericEnvPoints += 3;
     reasons.push("ambiente cadastrado compatível");
+  }
+  if (specificEnvHit) {
+    score += 2;
+    reasons.push("ambiente específico citado no cadastro");
   }
   // Superfície compatível: +2. [CATÁLOGO NOVO] Se o cliente quer uma superfície (ex.: parede/alvenaria) e o produto
   // lista outras superfícies (ex.: só madeira e metal), perde 8 pontos (na prática, sai da lista): esmalte não serve para parede.
@@ -246,8 +256,8 @@ function scoreProduct(product, need) {
   }
   // Bônus pequeno para ambiente externo/interno conforme o catálogo indica.
   const productText = normalizeText([product.description, ...product.purposes, ...product.environments, ...product.tags].join(" "));
-  if (need.environment_type === "externo" && EXTERNAL_WORDS.some((w) => productText.includes(w))) score += 1;
-  if (need.environment_type === "interno" && INTERNAL_WORDS.some((w) => productText.includes(w))) score += 1;
+  if (need.environment_type === "externo" && EXTERNAL_WORDS.some((w) => productText.includes(w))) { score += 1; if (!specificEnvHit) genericEnvPoints += 1; }
+  if (need.environment_type === "interno" && INTERNAL_WORDS.some((w) => productText.includes(w))) { score += 1; if (!specificEnvHit) genericEnvPoints += 1; }
 
   // Aviso honesto: o cliente citou um ambiente e o produto NÃO lista esse ambiente.
   // Se o catálogo só usa termos genéricos (Interior/Exterior) e não sabemos o tipo pedido, não dá para julgar: sem aviso.
@@ -259,6 +269,9 @@ function scoreProduct(product, need) {
   // [CATÁLOGO NOVO] O cadastro diz explicitamente que o produto é de OUTRO tipo de ambiente (ex.: só Interior e o cliente
   // quer área externa): perde 3 pontos para não competir com produtos próprios para o ambiente pedido.
   if (typeTerm && product.environments.length && !envHit) score -= 3;
+  // [CORREÇÃO] Se SÓ o tipo genérico de ambiente bate (nenhuma categoria, finalidade, tag, superfície, texto, nome, marca ou local específico),
+  // isso não prova que o produto serve: limita abaixo da pontuação mínima. Ex.: "piso de garagem" não deve sugerir inseticida nem tinta de parede.
+  if (score - genericEnvPoints < 1) score = Math.min(score, 3);
   return { score, reasons, notes, matchingColors: colors.exact, similarColors: colors.similar, problemMentioned: problemMentioned(product, need) };
 }
 
