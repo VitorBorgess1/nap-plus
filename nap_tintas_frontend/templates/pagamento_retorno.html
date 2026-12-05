@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block title %}Retorno do pagamento | NAP Tintas{% endblock %}
+
+{% block content %}
+    <main class="section checkout-page">
+        <div class="section-heading">
+            {% if status == "approved" %}
+                <p class="eyebrow">PAGAMENTO APROVADO</p>
+                <h1>Pagamento aprovado!</h1>
+                <p>Assim que recebermos a confirmação do Mercado Pago, seu pedido muda para "Pago" no nosso sistema automaticamente.</p>
+            {% elif status == "pending" %}
+                <p class="eyebrow">PAGAMENTO PENDENTE</p>
+                <h1>Pagamento em análise</h1>
+                <p>Alguns meios de pagamento (como boleto e Pix) levam um tempo para confirmar. Assim que for aprovado, atualizamos seu pedido automaticamente.</p>
+            {% else %}
+                <p class="eyebrow">PAGAMENTO NÃO CONCLUÍDO</p>
+                <h1>Não foi possível concluir o pagamento</h1>
+                <p>Você pode voltar ao carrinho e tentar novamente com outro meio de pagamento.</p>
+            {% endif %}
+        </div>
+        <a class="btn btn-primary" href="{{ url_for('home') }}">Voltar para a loja</a>
+    </main>
+{% endblock %}

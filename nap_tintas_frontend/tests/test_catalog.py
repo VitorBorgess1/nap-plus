@@ -108,7 +108,8 @@ def load_app(env):
     """Importa o app.py do zero com as variáveis dadas (sem ler .env de verdade)."""
     for k in ["PRODUCTS_SOURCE", "SUPABASE_URL", "SUPABASE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_TABLE",
               "SUPABASE_STOCK_TABLE", "SUPABASE_CACHE_SECONDS", "PRODUCTS_FILE", "ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_EMAILS",
-              "SECRET_KEY", "ADMIN_DATA_FILE", "ADMIN_EMAILS", "SUPABASE_UNTRACKED_STOCK"]:
+              "SECRET_KEY", "ADMIN_DATA_FILE", "ADMIN_EMAILS", "SUPABASE_UNTRACKED_STOCK",
+              "MP_ACCESS_TOKEN", "MP_WEBHOOK_SECRET", "APP_BASE_URL", "MP_API_BASE_URL"]:
         os.environ.pop(k, None)
     import tempfile
     admin_defaults = {"ADMIN_EMAILS": "admin@teste.com", "SECRET_KEY": "chave-de-teste",
@@ -118,7 +119,7 @@ def load_app(env):
     original = dotenv.load_dotenv
     dotenv.load_dotenv = lambda *a, **k: False  # os testes definem o ambiente sozinhos
     try:
-        for m in ("app", "catalog"):
+        for m in ("app", "catalog", "mercadopago_config"):
             sys.modules.pop(m, None)
         return importlib.import_module("app")
     finally:
@@ -268,6 +269,16 @@ class SupabaseFlaskTests(unittest.TestCase):
         # segundo pedido recebe outro número
         r2 = self.client.post("/api/payment", json={"items": [{"id": 1, "quantity": 1}], "customer": CUSTOMER}).get_json()
         self.assertNotEqual(r2["order"]["id"], order["id"])
+
+    def test_reserva_impede_vender_o_mesmo_estoque_duas_vezes(self):
+        r1 = self.client.post("/api/payment", json={"items": [{"id": 1, "quantity": 10}], "customer": CUSTOMER})
+        self.assertEqual(r1.status_code, 200, r1.get_json())
+        self.assertEqual(self.client.get("/api/products/1").get_json()["stock"], 2, "12 - 10 reservados")
+        r2 = self.client.post("/api/payment", json={"items": [{"id": 1, "quantity": 3}], "customer": CUSTOMER})
+        self.assertEqual(r2.status_code, 400)
+        self.assertIn("Estoque insuficiente", r2.get_json()["message"])
+
+        #Explicação didática: o primeiro pedido reserva 10 das 12 unidades (sobra 2 disponíveis). O segundo pedido tenta comprar 3 — mais do que o disponível — e deve ser recusado com 400, mesmo o estoque total no banco ainda tendo "espaço de sobra" (12), porque 10 já estão reservadas por outro pedido pendente. É exatamente esse o comportamento que o Vitor pediu.
 
     def test_pedido_exige_dados_validos_e_nao_mexe_no_estoque(self):
         bad = [{}, {"name": "A", "email": "x", "document": "12345678909"}, {"name": "", "email": "a@b.com", "document": "12345678909"},
