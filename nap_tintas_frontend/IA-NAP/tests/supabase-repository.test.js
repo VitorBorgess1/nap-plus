@@ -1,11 +1,11 @@
-// tests/supabase-repository.test.js - testa a leitura do Supabase com um "fetch" falso (sem internet, sem chave real).
+// Testes da leitura do Supabase com fetch falso
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { SupabaseProductRepository, createProductRepository } = require("../product-repository");
 const { searchProducts } = require("../product-search");
 
-// Linhas como o Supabase poderia devolver: colunas em português, listas em texto, colunas extras e id uuid.
+// Colunas em português, listas em texto, colunas extras e id uuid
 const ROWS = [
   { id: "a1", nome: "Selador Acrílico Antimofo", marca: "Quartzolit", categoria: "Tratamento", acabamento: "Fosco", preco: "89.90", estoque: 15, rendimento: "Até 200 m²", descricao: "Selador com ação antimofo.", ambientes: "Quarto, Banheiro", finalidades: ["Umidade"], tags: '["mofo","antimofo"]', superficie: ["Parede"], tempo_secagem: "4 horas", diluicao: null, created_at: "2026-01-01" },
   { id: "b2", nome: "Tinta Antiga", marca: "X", categoria: "Parede", preco: 10, estoque: 3, ativo: false },

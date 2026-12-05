@@ -1,7 +1,4 @@
-/* ============================================================
-   PRODUCTS.JS — página de catálogo
-   Depende de common.js (money, addToCart, icon...)
-   ============================================================ */
+/* Página de produtos (usa funções do common.js) */
 
 let products = [];
 
@@ -11,7 +8,8 @@ function handleProductImageError(img) {
     frame.innerHTML = `<div class="product-image-placeholder"><span>${icon(safeIconName(img.dataset.icon))}</span></div>`;
 }
 
-// Imagem que falha ao carregar vira o ícone do produto (o evento "error" não borbulha: usa captura).
+// Se a imagem não carregar, mostra o ícone do produto.
+// O evento "error" não borbulha, por isso o listener usa captura (true).
 document.addEventListener("error", event => {
     const img = event.target;
     if (img && img.tagName === "IMG" && img.closest(".product-image-frame")) handleProductImageError(img);
@@ -43,7 +41,12 @@ function renderProducts() {
     const finish = document.getElementById("finish-filter").value;
     const brand = document.getElementById("brand-filter").value;
 
-    const filtered = products.filter(product => matchesSearch(product, search) && (!category || product.category === category) && (!finish || product.finish === finish) && (!brand || product.brand === brand));
+    const filtered = products.filter(product =>
+        matchesSearch(product, search) &&
+        (!category || product.category === category) &&
+        (!finish || product.finish === finish) &&
+        (!brand || product.brand === brand)
+    );
 
     const count = document.getElementById("results-count");
     count.textContent = `${filtered.length} ${filtered.length === 1 ? "produto encontrado" : "produtos encontrados"}`;
@@ -110,8 +113,7 @@ function resetFilters() {
     renderProducts();
 }
 
-// Atualização automática: o que mudar no banco (produto novo, preço, estoque) chega aqui sozinho,
-// sem recarregar a página. Roda a cada REFRESH_MS enquanto a aba está aberta e ao voltar para ela.
+// Recarrega os produtos de tempos em tempos para pegar mudanças de preço e estoque
 const REFRESH_MS = 15000;
 
 function fillBrandFilter() {
@@ -125,7 +127,7 @@ function fillBrandFilter() {
         option.textContent = brand;
         brandFilter.appendChild(option);
     });
-    brandFilter.value = brands.includes(current) ? current : "";   // mantém o filtro escolhido
+    brandFilter.value = brands.includes(current) ? current : "";
 }
 
 async function loadProducts({ silent = false } = {}) {
@@ -133,12 +135,12 @@ async function loadProducts({ silent = false } = {}) {
         const response = await fetch("/api/products", { cache: "no-store" });
         if (!response.ok) throw new Error("Falha ao carregar produtos");
         const fresh = await response.json();
-        if (silent && JSON.stringify(fresh) === JSON.stringify(products)) return;   // nada mudou
+        if (silent && JSON.stringify(fresh) === JSON.stringify(products)) return;
         products = fresh;
         fillBrandFilter();
         renderProducts();
     } catch (error) {
-        // Numa atualização automática que falhou, mantém o que já está na tela.
+        // Se a atualização automática falhar, mantém o que já está na tela
         if (silent && products.length) return;
         document.getElementById("product-grid").innerHTML = "<p>Não foi possível carregar o catálogo agora.</p>";
     }
@@ -152,7 +154,7 @@ function startAutoRefresh() {
 }
 
 function addProduct(id) {
-    // O id vem do banco e pode ser número ou texto (uuid): compara sempre como texto.
+    // O id pode ser número ou uuid, então compara como texto
     const product = products.find(p => String(p.id) === String(id));
     if (!product) return;
     addToCart(product);

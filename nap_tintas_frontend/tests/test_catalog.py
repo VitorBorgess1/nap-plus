@@ -278,8 +278,6 @@ class SupabaseFlaskTests(unittest.TestCase):
         self.assertEqual(r2.status_code, 400)
         self.assertIn("Estoque insuficiente", r2.get_json()["message"])
 
-        #Explicação didática: o primeiro pedido reserva 10 das 12 unidades (sobra 2 disponíveis). O segundo pedido tenta comprar 3 — mais do que o disponível — e deve ser recusado com 400, mesmo o estoque total no banco ainda tendo "espaço de sobra" (12), porque 10 já estão reservadas por outro pedido pendente. É exatamente esse o comportamento que o Vitor pediu.
-
     def test_pedido_exige_dados_validos_e_nao_mexe_no_estoque(self):
         bad = [{}, {"name": "A", "email": "x", "document": "12345678909"}, {"name": "", "email": "a@b.com", "document": "12345678909"},
                {"name": "A", "email": "a@b.com", "document": "123"}]

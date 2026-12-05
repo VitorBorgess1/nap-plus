@@ -1,37 +1,32 @@
-// inspecionar-banco.js - RAIO-X do banco: mostra como estão as tabelas do Supabase e como a IA enxerga cada produto.
-// Serve só para diagnóstico (não altera nada no banco). Rodar na pasta IA-NAP:
-//   node inspecionar-banco.js          -> relatório completo
-//   node inspecionar-banco.js cores    -> só as CORES de cada produto + descrição crua x descrição que o cliente vê
-// A chave (SUPABASE_KEY / GEMINI_API_KEY) NUNCA é impressa.
+// Mostra as tabelas do Supabase e como a IA enxerga cada produto. Não altera nada no banco.
+// Uso (na pasta IA-NAP):
+//   node inspecionar-banco.js          relatório completo
+//   node inspecionar-banco.js cores    cores de cada produto e descrição original x limpa
+const config = require("./config");
+const { SupabaseProductRepository } = require("./product-repository");
+const { cleanDescription } = require("./product-text");
 
-const config = require("./config"); // lê o .env (mesmas configurações da IA)
-const { SupabaseProductRepository } = require("./product-repository"); // reaproveita a leitura que a IA já usa
-const { cleanDescription } = require("./product-text"); // a mesma limpeza de descrição que a IA aplica
-
-// Resume o tipo de um valor (texto, número, lista...) para o relatório.
 function typeOf(v) {
   if (v === null || v === undefined) return "vazio";
   if (Array.isArray(v)) return "lista";
-  return typeof v === "string" ? "texto" : typeof v; // "texto", "number", "boolean", "object"
+  return typeof v === "string" ? "texto" : typeof v;
 }
 
-// Corta textos longos para o relatório não ficar gigante.
 function short(v, n = 90) {
   const s = typeof v === "string" ? v : JSON.stringify(v);
   return s.length > n ? s.slice(0, n) + "…" : s;
 }
 
-// Mostra as colunas de uma tabela: tipo, quantas linhas preenchidas e valores distintos (se forem poucos).
+// Colunas da tabela: tipo, quantas linhas preenchidas e valores distintos (se forem poucos)
 function describeTable(name, rows) {
   console.log(`\n===== TABELA "${name}" — ${rows.length} linha(s) =====`);
   if (!rows.length) return;
-  const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))]; // todas as colunas que aparecem
+  const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))];
   for (const col of columns) {
     const values = rows.map((r) => r[col]);
     const filled = values.filter((v) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && !v.length));
     const types = [...new Set(filled.map(typeOf))].join("/") || "vazio";
     let line = `  • ${col}  [${types}]  preenchido em ${filled.length}/${rows.length}`;
-    // Para colunas "categóricas" (poucos valores diferentes) lista os valores: ajuda a ver categorias, ambientes etc.
     const flat = filled.flatMap((v) => (Array.isArray(v) ? v : [v])).map((v) => short(v, 50));
     const distinct = [...new Set(flat)];
     if (distinct.length && distinct.length <= 25 && typeOf(filled[0]) !== "number") line += `\n      valores: ${distinct.join(" | ")}`;
@@ -44,7 +39,7 @@ function describeTable(name, rows) {
   });
 }
 
-// Modo "cores": lista TODAS as cores de cada produto e compara a descrição crua com a que o cliente vê.
+// Modo "cores"
 function printColorsAndDescriptions(products) {
   console.log(`\n===== CORES CADASTRADAS POR PRODUTO (${products.length} produtos) =====`);
   for (const p of products) {
@@ -73,13 +68,12 @@ async function main() {
     stockTable: config.supabaseStockTable, cacheSeconds: 0,
   });
 
-  // Modo "cores": relatório curto, só o que interessa para conferir cor e descrição.
   if (process.argv[2] === "cores") {
     printColorsAndDescriptions(await repo.listAll());
     return;
   }
 
-  // 1) Dados CRUS, exatamente como estão no banco.
+  // Dados como estão no banco
   const rawProducts = await repo.fetchTable(config.supabaseTable);
   describeTable(config.supabaseTable, rawProducts);
   let rawStock = [];
@@ -88,7 +82,7 @@ async function main() {
     describeTable(config.supabaseStockTable, rawStock);
   }
 
-  // 2) Como a IA ENXERGA os produtos depois da normalização.
+  // Produtos depois da normalização
   const products = await repo.listAll();
   console.log(`\n===== COMO A IA ENXERGA (${products.length} produto(s) ativos) =====`);
   const fields = ["name", "brand", "category", "finish", "coverage", "description", "surface", "environments", "purposes", "tags"];
@@ -105,6 +99,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("\nERRO ao ler o banco:", err.message); // mensagens já vêm com dicas (chave, tabela, RLS...)
+  console.error("\nERRO ao ler o banco:", err.message);
   process.exit(1);
 });

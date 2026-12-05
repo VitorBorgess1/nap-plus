@@ -1,10 +1,7 @@
-// product-repository.js - ÚNICO ponto que sabe DE ONDE vêm os produtos.
-// A IA nunca lê products.json nem o Supabase direto: ela pede ao "repositório" (listAll / getById).
-// Fontes disponíveis (escolhida por PRODUCTS_SOURCE no .env): "json" (arquivo local) e "supabase" (banco).
+// Acesso aos produtos. A fonte é escolhida por PRODUCTS_SOURCE: "json" ou "supabase".
+const fs = require("fs");
 
-const fs = require("fs"); // módulo nativo para ler arquivos
-
-// Nomes alternativos aceitos para cada campo (caso a tabela do Supabase use colunas em português).
+// Nomes de coluna aceitos para cada campo (português ou inglês)
 const FIELD_ALIASES = {
   id: ["id", "product_id", "produto_id"],
   name: ["name", "nome", "title", "titulo"],
@@ -22,17 +19,17 @@ const FIELD_ALIASES = {
   purposes: ["purposes", "purpose", "finalidades", "finalidade"],
   tags: ["tags", "tag"],
 };
-// Colunas que não interessam à IA como "característica" (técnicas ou só visuais).
+// Colunas que não entram em "details"
 const IGNORED_COLUMNS = ["created_at", "updated_at", "deleted_at", "inserted_at", "criado_em", "atualizado_em", "user_id", "slug", "active", "ativo", "is_active", "ativa"];
 const KNOWN_COLUMNS = new Set([...Object.values(FIELD_ALIASES).flat(), ...IGNORED_COLUMNS]);
 
-// Pega o primeiro valor existente entre os nomes possíveis da coluna.
+// Primeiro valor encontrado entre os nomes possíveis da coluna
 function pick(row, names) {
   for (const n of names) if (row[n] !== undefined && row[n] !== null) return row[n];
   return undefined;
 }
 
-// Converte "R$ 189,90" / "189.90" / 189.9 em número.
+// "R$ 189,90" / "189.90" / 189.9 -> número
 function toNumber(value) {
   if (typeof value === "number") return value;
   const s = String(value ?? "").replace(/[^\d.,-]/g, "");
@@ -41,18 +38,18 @@ function toNumber(value) {
   return Number.isFinite(n) ? n : 0;
 }
 
-// Aceita lista de verdade, texto JSON ('["a","b"]') ou texto separado por vírgula ("a, b").
+// Aceita array, texto JSON ('["a","b"]') ou texto separado por vírgula ("a, b")
 function toList(value) {
   if (Array.isArray(value)) return value.map((v) => String(v).trim()).filter(Boolean);
   if (typeof value !== "string" || !value.trim()) return [];
   const t = value.trim();
   if (t.startsWith("[")) {
-    try { return toList(JSON.parse(t)); } catch { /* cai para a separação por vírgula */ }
+    try { return toList(JSON.parse(t)); } catch { /* segue para a separação por vírgula */ }
   }
   return t.replace(/^[{[]|[}\]]$/g, "").split(/[,;|]/).map((v) => v.replace(/^"|"$/g, "").trim()).filter(Boolean);
 }
 
-// Colunas extras (ex.: "tempo_secagem", "diluicao", "cores") viram "details" e a IA pode usá-las nas respostas.
+// Colunas extras (tempo_secagem, diluicao, cores...) vão para "details"
 function extractDetails(row) {
   const details = {};
   for (const [key, value] of Object.entries(row)) {
@@ -69,11 +66,11 @@ function extractDetails(row) {
   return details;
 }
 
-// Garante que cada produto tenha os campos no formato esperado (sem alterar a fonte original).
+// Deixa o produto no formato padrão usado pela IA
 function normalizeProduct(p) {
   const get = (field) => pick(p, FIELD_ALIASES[field]);
   return {
-    ...p, // mantém todos os campos originais do produto, exatamente como estão
+    ...p,
     id: get("id"),
     name: String(get("name") ?? ""),
     brand: String(get("brand") ?? ""),
@@ -83,44 +80,43 @@ function normalizeProduct(p) {
     description: String(get("description") ?? ""),
     image: get("image") ?? "",
     icon: get("icon") ?? "",
-    price: toNumber(get("price")), // preço sempre número
-    stock: toNumber(get("stock")), // estoque sempre número (vazio/inválido vira 0 = sem estoque)
-    surface: toList(get("surface")), // listas sempre são arrays
+    price: toNumber(get("price")),
+    stock: toNumber(get("stock")),
+    surface: toList(get("surface")),
     environments: toList(get("environments")),
     purposes: toList(get("purposes")),
     tags: toList(get("tags")),
-    details: extractDetails(p), // colunas extras do banco (características adicionais)
+    details: extractDetails(p),
   };
 }
 
-// Ignora produtos marcados como inativos (se a tabela tiver essa coluna).
+// Produto sem coluna de ativo é considerado ativo
 function isActive(row) {
   const flag = pick(row, ["active", "ativo", "is_active", "ativa"]);
   return flag === undefined || flag === null || !(flag === false || flag === "false" || flag === 0);
 }
 
-// Repositório que lê de um arquivo JSON (fonte de testes).
+// Produtos lidos de um arquivo JSON (usado em desenvolvimento)
 class JsonProductRepository {
   constructor(filePath, fallbackFilePath) {
-    this.filePath = filePath; // arquivo principal (data/products.json do site)
-    this.fallbackFilePath = fallbackFilePath; // cópia de teste dentro da IA-NAP
+    this.filePath = filePath; // data/products.json do site
+    this.fallbackFilePath = fallbackFilePath; // products-test.json, se o outro não existir
   }
 
-  // Lê o arquivo A CADA chamada: assim, se o admin mudar o estoque, a IA já enxerga.
+  // Lê o arquivo toda vez para pegar alterações de estoque
   async listAll() {
-    const file = fs.existsSync(this.filePath) ? this.filePath : this.fallbackFilePath; // escolhe o arquivo que existe
-    const raw = await fs.promises.readFile(file, "utf-8"); // lê o texto do arquivo
-    return JSON.parse(raw).map(normalizeProduct); // converte o texto em lista de produtos normalizados
+    const file = fs.existsSync(this.filePath) ? this.filePath : this.fallbackFilePath;
+    const raw = await fs.promises.readFile(file, "utf-8");
+    return JSON.parse(raw).map(normalizeProduct);
   }
 
-  // Busca um produto pelo id (retorna null se não existir).
   async getById(id) {
-    const all = await this.listAll(); // pega todos
-    return all.find((p) => String(p.id) === String(id)) || null; // procura o id
+    const all = await this.listAll();
+    return all.find((p) => String(p.id) === String(id)) || null;
   }
 }
 
-// Repositório que lê do Supabase pela API REST (PostgREST). Não precisa instalar nada: usa o fetch do Node 18+.
+// Produtos lidos do Supabase pela API REST (usa o fetch do Node 18+)
 class SupabaseProductRepository {
   constructor({ url, key, table, stockTable = "", cacheSeconds = 3, untrackedStock = 100, fetchImpl = globalThis.fetch }) {
     if (!url || !key) {
@@ -129,22 +125,22 @@ class SupabaseProductRepository {
     this.url = url;
     this.key = key;
     this.table = table;
-    this.stockTable = stockTable; // tabela separada de estoque (opcional)
+    this.stockTable = stockTable; // opcional
     this.cacheMs = Math.max(0, cacheSeconds) * 1000;
-    // Produto sem NENHUM registro de estoque (nem linha na tabela, nem coluna própria) aparece com esta quantidade. 0 = esconder.
+    // Estoque usado para produto sem nenhum registro de estoque (0 = esconder)
     this.untrackedStock = Math.max(0, Number(untrackedStock) || 0);
     this.fetch = fetchImpl;
     this.cache = null; // { at, products }
   }
 
-  // Lê todas as linhas de uma tabela do Supabase (API REST), com mensagens de erro claras.
+  // Lê todas as linhas de uma tabela
   async fetchTable(table) {
     const endpoint = `${this.url}/rest/v1/${encodeURIComponent(table)}?select=*&limit=1000`;
     let res;
     try {
       res = await this.fetch(endpoint, {
         headers: { apikey: this.key, Authorization: `Bearer ${this.key}`, Accept: "application/json" },
-        signal: AbortSignal.timeout(8000), // não deixa o cliente esperando para sempre
+        signal: AbortSignal.timeout(8000),
       });
     } catch (err) {
       throw new Error(`Não foi possível conectar ao Supabase (${err.message}). Confira SUPABASE_URL.`);
@@ -160,22 +156,21 @@ class SupabaseProductRepository {
     }
     const rows = await res.json();
     if (!Array.isArray(rows)) throw new Error(`Resposta inesperada do Supabase para "${table}" (não é uma lista).`);
-    // Tabela vazia (ou RLS sem policy de leitura) devolve lista vazia: avisa no terminal para facilitar o diagnóstico.
+    // Lista vazia pode ser falta de policy de SELECT no RLS
     if (!rows.length) console.warn(`[IA-NAP] A tabela "${table}" voltou vazia. Se ela tem dados, falta uma policy de SELECT (RLS).`);
     return rows;
   }
 
-  // Busca os produtos (e o estoque) no Supabase, com cache curto para não consultar o banco a cada mensagem.
+  // Produtos com o estoque já calculado. Usa um cache curto para não consultar o banco a cada mensagem.
   async listAll() {
     if (this.cache && Date.now() - this.cache.at < this.cacheMs) return this.cache.products;
 
-    // Busca produtos e estoque ao mesmo tempo.
     const [rows, stockRows] = await Promise.all([
       this.fetchTable(this.table),
       this.stockTable
         ? this.fetchTable(this.stockTable).catch((err) => {
             if (!String(err.message).startsWith("Supabase respondeu 404")) throw err;
-            // Não existe tabela de estoque separada: o estoque é uma coluna da própria tabela de produtos.
+            // Sem tabela de estoque: usa a coluna da própria tabela de produtos
             console.warn(`[IA-NAP] Tabela de estoque "${this.stockTable}" não existe; usando a coluna de estoque de "${this.table}".`);
             this.stockTable = "";
             return null;
@@ -183,7 +178,7 @@ class SupabaseProductRepository {
         : Promise.resolve(null),
     ]);
 
-    // Soma a quantidade por produto (se houver mais de uma linha de estoque para o mesmo produto).
+    // Soma o estoque por produto (pode haver mais de uma linha)
     let stockByProduct = null;
     if (stockRows) {
       stockByProduct = new Map();
@@ -197,12 +192,12 @@ class SupabaseProductRepository {
     const products = rows
       .filter(isActive)
       .map((r) => {
-        // Prioridade: linha na tabela de estoque > coluna de estoque do próprio produto > sem controle.
+        // Ordem: tabela de estoque, coluna do produto, valor padrão
         const pid = String(r.id);
         if (stockByProduct?.has(pid)) return normalizeProduct({ ...r, stock: stockByProduct.get(pid) });
         const own = pick(r, ["stock", "estoque", "quantity", "quantidade", "qtd"]);
         if (own !== undefined && own !== null) return normalizeProduct(r);
-        // Com tabela de estoque em uso, produto sem linha nela NÃO tem estoque: 0 (nunca recomendar como disponível).
+        // Usando tabela de estoque, produto sem linha nela fica com 0
         if (stockByProduct) return normalizeProduct({ ...r, stock: 0 });
         return normalizeProduct({ ...r, stock: this.untrackedStock });
       });
@@ -210,14 +205,11 @@ class SupabaseProductRepository {
     return products;
   }
 
-  // Busca um produto pelo id (retorna null se não existir).
   async getById(id) {
     const all = await this.listAll();
     return all.find((p) => String(p.id) === String(id)) || null;
   }
 }
-
-// Fábrica: decide qual repositório usar conforme PRODUCTS_SOURCE no .env.
 function createProductRepository(config) {
   if (config.productsSource === "json") {
     return new JsonProductRepository(config.productsFile, config.productsTestFile);

@@ -1,308 +1,139 @@
-# NAP Tintas — Projeto NAP+
+# NAP Tintas — Site e painel (Flask)
 
-Site e painel administrativo da NAP Tintas, com backend Flask e catálogo no Supabase.
+Site, checkout e painel administrativo da NAP Tintas. O backend é Flask, o catálogo fica no Supabase e o pagamento é feito pelo Mercado Pago.
 
 ## Estrutura
 
 ```text
 nap_tintas_frontend/
-├── app.py
+├── app.py                  rotas do site, APIs e painel admin
+├── catalog.py              leitura e gravação do catálogo (Supabase ou JSON)
+├── estoque_reserva.py      reserva de estoque dos pedidos
+├── mercadopago_client.py   chamadas à API do Mercado Pago
+├── mercadopago_config.py   configuração do Mercado Pago (.env)
 ├── requirements.txt
-├── README.md
-├── .gitignore
+├── data/                   products.json (só para dev) e admin_data.json (não versionado)
+├── IA-NAP/                 serviço da assistente (Node.js + Gemini)
+├── tests/                  testes automatizados
 ├── templates/
-│   ├── base.html              ← estrutura comum (head, menu, scripts)
-│   ├── index.html
-│   ├── products.html
-│   ├── checkout.html
-│   ├── login.html             ← login do cliente
-│   └── partials/
-│       ├── _header.html       ← menu único de todas as páginas
-│       ├── _logo.html         ← logo NAP Tintas (menu e rodapé)
-│       ├── _icons.html        ← sprite de ícones Lucide
-│       └── _macros.html       ← macro {{ icon('nome') }}
+│   ├── base.html
+│   ├── index.html, products.html, checkout.html, login.html
+│   ├── admin.html, admin_login.html, pagamento_retorno.html
+│   └── partials/           menu, logo, ícones e macros
 └── static/
-    ├── css/
-    │   └── style.css
-    └── js/
-        ├── common.js          ← carrinho, moeda e ícones (todas as páginas)
-        ├── app.js             ← página inicial (recomendador)
-        ├── products.js        ← catálogo
-        ├── checkout.js        ← checkout
-        └── login.js           ← login do cliente
+    ├── css/                style.css (site) e admin.css (painel)
+    └── js/                 common.js, app.js, products.js, checkout.js, login.js, admin.js, admin-login.js
 ```
 
-## O que já existe
-
-- Página institucional da NAP Tintas.
-- Catálogo de produtos.
-- Busca e filtro por categoria.
-- Carrinho no `localStorage`.
-- Checkout.
-- Checkout que registra o pedido (reserva o estoque e registra no painel como "Aguardando pagamento"). **Não cobra nada: não há gateway de pagamento.**
-- Recomendação por regras simples (`/api/recommend`) e assistente com IA Gemini (`/api/ai/chat`, serviço `IA-NAP`).
-- API separada do frontend.
-- Catálogo e estoque no Supabase; pedidos e demais cadastros do painel em `data/admin_data.json`.
-- Painel `/admin` protegido por login real no servidor (Supabase Auth + lista de administradores).
-
-## Executar
-
-No terminal:
+## Como rodar
 
 ```bash
 python -m venv .venv
-```
+.venv\Scripts\activate          # Windows
+source .venv/bin/activate       # Linux/macOS
 
-Windows:
-
-```bash
-.venv\Scripts\activate
-```
-
-Linux/macOS:
-
-```bash
-source .venv/bin/activate
-```
-
-Depois:
-
-```bash
 pip install -r requirements.txt
-cp IA-NAP/.env.example IA-NAP/.env   # preencha SUPABASE_URL, SUPABASE_KEY, SUPABASE_SERVICE_KEY, ADMIN_EMAILS e SECRET_KEY
+cp IA-NAP/.env.example IA-NAP/.env
 python app.py
 ```
 
-O Flask lê o **mesmo** `IA-NAP/.env` que a IA (ou um `.env` na raiz, que tem prioridade).
-O catálogo vem do Supabase (`PRODUCTS_SOURCE=supabase`, o padrão); se faltar
-`SUPABASE_URL`/`SUPABASE_KEY` o app não sobe, de propósito.
-Para desenvolver sem banco: `PRODUCTS_SOURCE=json` (usa `data/products.json`).
+Depois acesse http://127.0.0.1:5000.
 
-Acesse:
+No `IA-NAP/.env` preencha pelo menos `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_SERVICE_KEY`, `ADMIN_EMAILS` e `SECRET_KEY`. O Flask lê esse mesmo arquivo (um `.env` na pasta `nap_tintas_frontend` tem prioridade), então o site e a IA usam o mesmo catálogo.
 
-```text
-http://127.0.0.1:5000
+Para o pagamento online, copie `.env.example` para `.env` e preencha as variáveis do Mercado Pago (ver seção abaixo).
+
+Para a assistente funcionar, o serviço `IA-NAP` também precisa estar rodando (veja `IA-NAP/README.md`). Sem ele o resto do site funciona normalmente.
+
+### Testes
+
+```bash
+python -m unittest discover -s tests -v
 ```
 
-## Menu, logo e ícones
+Os testes usam um Supabase e um Mercado Pago falsos, então não precisam de internet nem de chave. O teste de XSS do front roda o JavaScript com Node; se o Node não estiver instalado ele é pulado.
 
-### Menu único
+## Catálogo (Supabase)
 
-O menu (`templates/partials/_header.html`) é o mesmo em todas as páginas:
-**Início · A empresa · Recomendador IA · Produtos · Carrinho**. A página atual
-é destacada automaticamente (`aria-current="page"`). Para mudar um item do
-menu, basta editar esse único arquivo.
+O `catalog.py` é o único lugar que lê ou grava produtos. Ele funciona igual ao `IA-NAP/product-repository.js`, então site, painel e IA veem os mesmos produtos.
 
-### Logo
+- `PRODUCTS_SOURCE=supabase` (padrão): usa o banco. Sem `SUPABASE_URL`/`SUPABASE_KEY` o app não sobe.
+- `PRODUCTS_SOURCE=json`: usa `data/products.json`, para testar sem banco.
 
-A logo fica em `templates/partials/_logo.html` e é usada no menu e no rodapé.
-O anel colorido é um SVG vetorial (escala sem perder qualidade) e o texto
-"NAP / TINTAS" é HTML/CSS. As regras visuais estão no início do `style.css`
-(`.logo`, `.logo-icon`, `.logo-word`...).
+As colunas podem estar em português ou inglês (`nome`/`name`, `preco`/`price`...). O estoque é lido nesta ordem:
 
-Para trocar pela logo oficial em imagem ou SVG, substitua o conteúdo de
-`_logo.html` mantendo o `<a class="logo" ...>` em volta.
+1. tabela de estoque (`SUPABASE_STOCK_TABLE`, colunas `produto_id` e `quantidade`);
+2. coluna de estoque do próprio produto;
+3. `SUPABASE_UNTRACKED_STOCK` (padrão 100) quando não há nenhum registro. Use `0` para esconder esses produtos.
 
-### Ícones (Lucide)
+O servidor guarda o catálogo em cache por `SUPABASE_CACHE_SECONDS` (padrão 3 s) e a página de produtos recarrega a cada 15 s, então mudanças feitas direto no Supabase aparecem sozinhas.
 
-Todos os ícones vêm da biblioteca [Lucide](https://lucide.dev) (licença ISC),
-embutidos em `templates/partials/_icons.html` — não dependem de internet.
+Se algum produto não aparecer, entre no painel e abra `/api/admin/catalog-check`: ele mostra o motivo de cada item (inativo, estoque 0, sem registro). Causas comuns são falta de policy de SELECT (RLS) ou tabela não exposta na Data API.
 
-Uso em HTML (Jinja):
+### APIs usadas pelo site
 
-```jinja
-{% from "partials/_macros.html" import icon %}
-{{ icon('shopping-cart') }}
-```
-
-Uso em JavaScript (`common.js`):
-
-```js
-`Continuar ${icon("arrow-right")}`
-```
-
-Para adicionar um ícone novo:
-
-1. Abra o ícone em https://lucide.dev e copie o conteúdo interno do SVG
-   (os `<path>`, `<circle>`...).
-2. Cole em `_icons.html` dentro de um novo
-   `<symbol id="i-nome-do-icone" viewBox="0 0 24 24"> ... </symbol>`.
-3. Use com `icon('nome-do-icone')`.
-
-No `app.py`, o campo `icon` de cada produto guarda o **nome** do ícone Lucide
-(ex.: `"house"`, `"spray-can"`). Ao migrar para um banco de dados, ele pode
-virar uma coluna de texto.
-
-## Catálogo e banco de dados
-
-**Fonte única de produtos:** o catálogo vem do Supabase (tabela de produtos + tabela
-`estoque`) e é lido por `catalog.py`. Site, painel admin, recomendador e **IA-NAP**
-leem o mesmo banco, então a IA só recomenda o que existe na loja e com o estoque real.
-Não há mais lista de produtos no `app.py` nem em `admin.js`.
-
-- `catalog.py` aceita colunas em português ou inglês (mesmos nomes da IA-NAP) e grava
-  usando os nomes reais das colunas da sua tabela.
-- Estoque: lido/gravado na tabela `estoque` (`produto_id`, `quantidade`).
-- Se o Supabase cair, as rotas respondem `503` — não há "plano B" em JSON, para nunca
-  haver dois catálogos diferentes.
-- Testes: `python -m unittest discover -s tests -v` (usa um Supabase falso, sem internet).
-
-A interface consome:
-
-- `GET /api/products`
-- `GET /api/products/<id>`
-- `POST /api/recommend`
-- `POST /api/payment` (registra o pedido e reserva estoque; **não processa pagamento**)
-
-Os ids podem ser número ou texto (uuid). Trocar de banco não exige reescrever as páginas.
-
-## Sincronização automática com o Supabase
-
-Tudo que você mudar direto no Supabase (produto novo, preço, estoque, ativar/desativar)
-chega ao site **sozinho**, sem cadastrar nada à mão e sem reiniciar:
-
-- O servidor guarda o catálogo por no máximo `SUPABASE_CACHE_SECONDS` (padrão **3 s**) e as
-  respostas da API não ficam em cache no navegador.
-- A página de produtos se atualiza a cada 15 s e ao voltar para a aba, mantendo busca e filtros.
-- O carrinho/checkout confere preço e estoque atuais antes de mostrar o total.
-
-Como o estoque é lido (nesta ordem): **linha na tabela de estoque** (`SUPABASE_STOCK_TABLE`,
-colunas `produto_id` + `quantidade`) → **coluna de estoque do próprio produto** → **sem registro
-de estoque**. Neste último caso o produto novo aparece na loja com `SUPABASE_UNTRACKED_STOCK`
-unidades (padrão 100) até você cadastrar a quantidade; use `0` para esconder produtos sem estoque
-cadastrado. Se a tabela de estoque não existir, o site usa a coluna do produto.
-
-Produto só some se estiver **inativo** (`ativo = false`) ou com **estoque 0**.
-Para conferir produto por produto o que o servidor está lendo e por que um item não aparece,
-abra (logado no painel) `/api/admin/catalog-check`.
-
-Se mesmo assim algo não aparecer, as causas comuns são: falta de policy de **SELECT** (RLS)
-na tabela de produtos ou de estoque, tabela não exposta na Data API, ou o site rodando com
-`PRODUCTS_SOURCE=json`.
-
-## Inteligência artificial
-
-O `/api/recommend` usa regras simples sobre o catálogo real. A conversa com a IA (Gemini) passa por `/api/ai/chat` e pelo serviço `IA-NAP`. Fluxo:
-
-```text
-Cliente
-   ↓
-Frontend
-   ↓
-POST /api/recommend
-   ↓
-Serviço/modelo de IA
-   ↓
-Necessidade identificada
-   ↓
-Consulta de produtos + estoque
-   ↓
-Recomendações
-   ↓
-Frontend
-```
+| Rota | Descrição |
+|---|---|
+| `GET /api/products` | produtos com estoque disponível |
+| `GET /api/products/<id>` | um produto |
+| `POST /api/recommend` | recomendação por palavras-chave |
+| `POST /api/ai/chat` | repassa a mensagem para a IA-NAP |
+| `POST /api/payment` | cria o pedido e inicia o pagamento |
+| `POST /api/payments/webhook` | notificações do Mercado Pago |
 
 ## Pedidos e pagamento
 
-O `/api/payment` cria o pedido de verdade: confere o estoque no banco, **reserva** as
-unidades (desconta do estoque) e registra o pedido no painel como **Aguardando pagamento**.
-O cliente informa nome, e-mail e CPF/CNPJ (o documento é exigido mas **não é gravado**).
+1. O `/api/payment` valida o carrinho, confere o estoque disponível e cria o pedido como **Aguardando pagamento**.
+2. As unidades ficam **reservadas por 30 minutos** (`estoque_reserva.py`). O estoque do Supabase ainda não muda.
+3. É criada uma order no Mercado Pago e o cliente é redirecionado para o checkout.
+4. O Mercado Pago chama o webhook. O servidor valida a assinatura, consulta o status da order na API e:
+   - `processed`: debita o estoque e marca o pedido como **Pago**;
+   - `failed`/`canceled`: libera a reserva.
+5. Reservas vencidas são canceladas automaticamente na próxima consulta de estoque.
 
-**Ainda não há gateway de pagamento.** A loja combina o pagamento com o cliente pelo e-mail
-do pedido e, ao confirmar, muda o status para **Pago** no painel. Para cobrar online, é
-preciso integrar um gateway (Mercado Pago, Stripe, Pagar.me...) em `/api/payment`. Dados de
-cartão nunca devem passar por este servidor.
+O CPF/CNPJ é validado mas não é salvo. Dados de cartão nunca passam pelo nosso servidor.
 
-Limites atuais: a reserva de estoque é segura dentro de um único processo do Flask; para
-rodar vários processos/servidores ao mesmo tempo, mova a reserva para uma função no banco.
-Pedidos cancelados ainda não devolvem o estoque automaticamente (ajuste no painel).
+Sem as variáveis do Mercado Pago no `.env`, o pedido é criado e reservado normalmente e o pagamento é combinado com o cliente por fora (status alterado no painel).
 
-## Relação com o TAP
+### Configurar o Mercado Pago (teste)
 
-O projeto foi estruturado para atender ao escopo descrito no TAP NAP+:
+| Variável | Onde pegar |
+|---|---|
+| `MP_ACCESS_TOKEN` | Suas integrações > app > Credenciais de teste (começa com `TEST-`) |
+| `MP_WEBHOOK_SECRET` | Suas integrações > app > Webhooks |
+| `APP_BASE_URL` | URL pública do servidor (em teste local, a do ngrok) |
 
-- site institucional;
-- consulta de produtos;
-- compras online;
-- registro de pedidos (o processamento de pagamentos ainda **não** existe);
-- recomendação baseada em IA;
-- diferentes marcas e preços;
-- consideração de estoque;
-- interface responsiva;
-- catálogo e estoque no Supabase.
+No painel do Mercado Pago, configure o webhook do tipo **Order** apontando para `APP_BASE_URL/api/payments/webhook`.
 
-## Reformulação visual
-
-O HTML e o CSS foram atualizados para uma identidade mais colorida, com manchas de tinta, latas ilustrativas, cards por cores, categorias destacadas e uma área de recomendação com visual próprio. A estrutura Python, as APIs e os arquivos JavaScript foram mantidos.
-
-## Atualizações recentes
-
-- **Logo oficial** da NAP Tintas no menu e no rodapé.
-- **Menu padronizado** em todas as páginas, com destaque para a página atual.
-- **Ícones Lucide** no lugar de emojis e símbolos de texto.
-- **Templates com herança Jinja** (`base.html` + `partials/`): menu, logo e
-  ícones são definidos uma única vez.
-- **`common.js`** reúne o que era repetido entre os scripts (carrinho,
-  formatação de moeda e ícones). O contador do carrinho agora funciona em
-  todas as páginas.
+Limitação conhecida: a reserva é segura dentro de um processo do Flask. Para rodar vários processos seria preciso mover essa lógica para o banco.
 
 ## Painel administrativo (`/admin`)
 
-**Produtos & estoque** (e os indicadores que dependem deles) vêm do banco pela API
-`/api/admin/products`: criar, editar, ajustar estoque e excluir gravam direto no Supabase
-e aparecem na loja e na IA.
-Para gravar, o Flask precisa de uma chave com permissão de escrita (`SUPABASE_SERVICE_KEY`,
-só no servidor) ou de policies de escrita no Supabase.
+- **Produtos e estoque**: gravados direto no Supabase (precisa de `SUPABASE_SERVICE_KEY` ou de policies de escrita).
+- **Pedidos, ordens de compra, expedições e fornecedores**: cadastros salvos em `data/admin_data.json` (ou no caminho de `ADMIN_DATA_FILE`). Esse arquivo não vai para o git; faça backup.
 
-**Pedidos, Ordens de compra, Expedições e Fornecedores** são **cadastros manuais** (a equipe digita; não há integração com transportadoras nem rastreio automático). Ficam no servidor
-(`/api/admin/orders`, `/purchase-orders`, `/shipments`, `/suppliers`), salvos em
-`data/admin_data.json` (ou no arquivo de `ADMIN_DATA_FILE`). O arquivo começa vazio e
-**não entra no git** (são dados reais da loja): faça backup dele.
+### Login do admin
 
-Estilos do painel: `static/css/admin.css` (independente do `style.css`).
+O login é validado no **Supabase Auth** pelo servidor. Pode entrar quem estiver em `ADMIN_EMAILS` (separados por vírgula) ou tiver `app_metadata.role = "admin"` no Supabase. Os usuários são criados no painel do Supabase (Authentication > Users).
 
-**Login do admin (autenticação real, no servidor):** `/admin` e todas as rotas `/api/admin/*`
-respondem `401` sem sessão. O login (`POST /api/admin/login`) valida e-mail e senha no **Supabase Auth**
-a partir do Flask; o navegador não decide quem é admin. Autenticar não basta: a conta precisa estar
-**autorizada** — e-mail em `ADMIN_EMAILS` (separados por vírgula) ou usuário com
-`app_metadata.role = "admin"` no Supabase (campo que o próprio usuário não consegue editar).
-Conta válida sem permissão recebe `403`. Não existe senha fixa: `ADMIN_PASSWORD` foi aposentada.
-
-Requisitos no `.env`: `SUPABASE_URL`, `SUPABASE_KEY`, `ADMIN_EMAILS` (ou o papel no Supabase) e `SECRET_KEY`
-fixa. Sem `SUPABASE_URL`/`SUPABASE_KEY` o login responde `503` (painel trancado). Em produção use HTTPS e
-`SESSION_COOKIE_SECURE=1`. Há limite de 5 tentativas erradas por IP a cada 5 minutos, cookie `HttpOnly` +
-`SameSite=Lax`, recusa de requisições de outra origem (CSRF) e sessão de 8 h. Usuários de admin são criados
-no painel do Supabase (Authentication → Users), nunca no código. Se a conta for removida/rebaixada, a sessão
-já aberta vale até expirar (8 h) ou até o servidor reiniciar com outra `SECRET_KEY`.
+- Sem login, `/admin` redireciona e `/api/admin/*` responde `401`.
+- Conta válida sem permissão recebe `403`.
+- Limite de 5 tentativas erradas por IP a cada 5 minutos.
+- Sessão de 8 h, cookie `HttpOnly` e `SameSite=Lax`, e bloqueio de requisições vindas de outra origem.
+- Em produção use HTTPS, `SESSION_COOKIE_SECURE=1` e uma `SECRET_KEY` fixa.
 
 ## Segurança
 
-- **XSS:** todo texto dinâmico inserido com `innerHTML` passa por `escapeHtml()` (`common.js`); URLs de
-  imagem por `safeImageUrl()` e nomes de ícone por `safeIconName()`. Não há `onclick=`/`onerror=` inline.
-  O Flask envia `Content-Security-Policy` com `script-src 'self'`, `X-Frame-Options: DENY` e `nosniff`.
-- **Validação no backend:** produtos (tamanho de textos, ícone, URL de imagem `http(s)`/`/caminho`/`data:image`
-  sem SVG, listas), pedidos (nome sem `<>`, e-mail, quantidade 1–1000, até 50 linhas) e mensagens da IA.
-- **Segredos:** `.env` e `data/admin_data.json` estão no `.gitignore`; use `IA-NAP/.env.example` como modelo.
-  `debug` só liga com `FLASK_DEBUG=1`. O Flask não habilita CORS (mesma origem); a IA-NAP só aceita as
-  origens de `ALLOWED_ORIGINS`.
+- Todo texto colocado com `innerHTML` passa por `escapeHtml()`; imagens por `safeImageUrl()` e ícones por `safeIconName()` (em `common.js`). Não usamos `onclick=` inline.
+- O Flask envia `Content-Security-Policy` (`script-src 'self'`), `X-Frame-Options: DENY` e `nosniff`.
+- O backend valida tamanho e formato de todos os campos de produtos, pedidos e mensagens da IA.
+- `.env` e `data/admin_data.json` estão no `.gitignore`. O debug só liga com `FLASK_DEBUG=1`.
 
 ## Login do cliente (`/login`)
 
-Tela de login para clientes, **somente demonstração visual — NÃO é autenticação real** (o backend de clientes não existe; nada é validado nem protegido).
+Por enquanto é só a tela: não existe cadastro de clientes no backend. O `login.js` valida os campos e guarda o cliente no navegador (`localStorage` com "Lembrar acesso", senão `sessionStorage`). "Esqueci minha senha" e "Criar conta" mostram só um aviso.
 
-- **Página:** `templates/login.html` (rota `login` em `app.py`), reaproveitando o
-  layout da tela de login administrativa. Estilos no final de `style.css`.
-- **Comportamento:** `static/js/login.js` valida e-mail e senha (mín. 6 caracteres),
-  mostra/oculta a senha e, se tudo estiver válido, "entra": qualquer e-mail válido
-  funciona. O cliente fica guardado no navegador (chave `nap_tintas_customer`):
-  em `localStorage` se marcar **Lembrar acesso**, senão em `sessionStorage`.
-- **Redirecionamento:** volta para a página de origem (`/login?next=/checkout`) ou
-  para `/` — só aceita caminhos internos.
-- **Menu:** um ícone de usuário (`_header.html`), junto do carrinho, leva ao login;
-  com sessão ativa vira a inicial do nome + botão de sair. Funções da sessão em `common.js`: `getCustomer`, `saveCustomer`,
-  `logoutCustomer`.
-- **"Esqueci minha senha" e "Criar conta":** por enquanto só mostram um aviso.
+## Ícones e layout
 
-Para ligar ao backend depois, troque o trecho `[BACKEND]` de `login.js` por
-`POST /api/login` e as funções de sessão de `common.js` por chamadas de API
-(`GET /api/me`, `POST /api/logout`). Não guarde a senha no navegador.
+- Os ícones são da biblioteca [Lucide](https://lucide.dev) (licença ISC) e ficam em `templates/partials/_icons.html`. Para usar: `{{ icon('nome') }}` no Jinja ou `icon("nome")` no JS. Para adicionar um novo, copie o `<symbol id="i-nome">` do site do Lucide para esse arquivo.
+- O menu fica em `partials/_header.html` e a logo em `partials/_logo.html`; os dois são usados em todas as páginas.

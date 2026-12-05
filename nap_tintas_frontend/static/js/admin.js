@@ -1,11 +1,6 @@
-/* ============================================================
-   ADMIN.JS — painel administrativo
-   PRODUTOS & ESTOQUE: vêm do banco de dados pela API do Flask
-   (/api/admin/products), o MESMO catálogo que a loja e a IA usam.
-   PEDIDOS, ORDENS DE COMPRA, EXPEDIÇÕES e FORNECEDORES: também vêm do
-   servidor (/api/admin/...), salvos em data/admin_data.json.
-   Nada fica só no navegador e não há dados de exemplo.
-   ============================================================ */
+/* Painel administrativo
+   Produtos e estoque vêm do Supabase (/api/admin/products).
+   Pedidos, ordens de compra, expedições e fornecedores vêm de /api/admin/... */
 (() => {
 const KEY = 'nap_admin_v2', LOW = 10;
 const $ = (s, p = document) => p.querySelector(s), $$ = (s, p = document) => [...p.querySelectorAll(s)];
@@ -17,10 +12,10 @@ const fdate = d => d ? esc(String(d).split('-').reverse().join('/')) : '—';
 const ic = n => `<svg class="ic" aria-hidden="true"><use href="#i-${n}"></use></svg>`;
 const slug = s => norm(s).replace(/\s+/g, '-');
 
-/* ---------- dados (todos vêm do servidor) ---------- */
+/* ---------- dados ---------- */
 let db = { products: [], orders: [], pos: [], ships: [], suppliers: [] };
-// Limpa o que versões antigas do painel guardavam no navegador (inclusive pedidos de exemplo).
-try { localStorage.removeItem(KEY); } catch { /* sem acesso ao localStorage: tudo bem */ }
+// Remove dados que a versão antiga do painel salvava no navegador
+try { localStorage.removeItem(KEY); } catch { /* ignora */ }
 const URLS = { orders: 'orders', pos: 'purchase-orders', ships: 'shipments', suppliers: 'suppliers' };
 const listUrl = k => `/api/admin/${URLS[k]}`;
 const rowUrl = (k, id) => `${listUrl(k)}/${encodeURIComponent(id)}`;
@@ -100,7 +95,7 @@ function form(title, fields, vals, onSave, extra = '') {
     const d = {}; new FormData(e.target).forEach((v, k) => d[k] = v);
     fields.flatMap(f => f.grid || [f]).forEach(([n, , t]) => { if (t === 'number') d[n] = Number(d[n] || 0); });
     const btn = $('#f button:not([data-act])'); if (btn) btn.disabled = true;
-    try { await onSave(d); closeModal(); renderAll(); }   // onSave pode ser assíncrono (API)
+    try { await onSave(d); closeModal(); renderAll(); }
     catch (err) { toast(err.message || 'Não foi possível salvar'); if (btn) btn.disabled = false; }
   };
 }
@@ -165,7 +160,7 @@ function productModal(p) {
     ['description', 'Descrição', 'textarea']], v, async d => {
       d.image = pendingImg ?? (d.image || '');
       d.stock = Math.max(0, Math.round(d.stock));
-      // Grava no banco; a lista local só é atualizada com o que o servidor devolveu.
+      // Atualiza a lista com o que o servidor devolveu
       putProduct(await api(p ? 'PUT' : 'POST', p ? `/api/admin/products/${encodeURIComponent(p.id)}` : '/api/admin/products', d));
       toast('Produto salvo');
     }, extra);
@@ -185,7 +180,7 @@ function productModal(p) {
 async function updateProduct(id, patch, okMsg) {
   try { putProduct(await api('PUT', `/api/admin/products/${encodeURIComponent(id)}`, patch)); if (okMsg) toast(okMsg); }
   catch (e) { toast(e.message); }
-  renderAll();   // também desfaz na tela o valor digitado se o banco recusou
+  renderAll(); // se o servidor recusou, volta o valor antigo na tela
 }
 function setStock(id, v) { if (!db.products.some(x => x.id == id)) return; return updateProduct(id, { stock: Math.max(0, Math.round(Number(v) || 0)) }); }
 
@@ -253,7 +248,7 @@ document.addEventListener('change', e => {
     api('PUT', rowUrl(k, t.dataset.id), { status: t.value })
       .then(r => { putRow(k, r); toast('Status atualizado'); })
       .catch(err => toast(err.message))
-      .finally(renderAll);   // também desfaz na tela o status se o servidor recusou
+      .finally(renderAll);
   }
 });
 document.addEventListener('error', e => {
