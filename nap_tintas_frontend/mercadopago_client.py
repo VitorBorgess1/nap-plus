@@ -117,12 +117,6 @@ def validar_assinatura_webhook(*, x_signature, x_request_id, data_id, secret):
         secret.encode("utf-8"), manifest.encode("utf-8"), hashlib.sha256
     ).hexdigest()
 
-    print(f"[NAP+][debug] data_id={data_id!r} x_request_id={x_request_id!r} ts={ts!r}")
-    print(f"[NAP+][debug] manifest={manifest!r}")
-    print(f"[NAP+][debug] v1_recebido={v1_recebido}")
-    print(f"[NAP+][debug] v1_calculado={v1_calculado}")
-    print(f"[NAP+][debug] secret_len={len(secret)}")
-
     # compare_digest evita um tipo de ataque de "timing" na comparação.
     return hmac.compare_digest(v1_calculado, v1_recebido)
 
