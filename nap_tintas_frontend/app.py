@@ -11,6 +11,12 @@ load_dotenv(_BASE_DIR / ".env")
 load_dotenv(_BASE_DIR / "IA-NAP" / ".env")
 
 from catalog import CatalogError, create_catalog, to_list  # noqa: E402  (precisa vir depois do load_dotenv)
+import mercadopago_config as mp_config  # noqa: E402  (também depende do load_dotenv já ter rodado)
+
+#Explicação didática: o comentário # noqa: E402 já existia no projeto — ele diz ao verificador de estilo (flake8) "sei que este import não está no topo do arquivo, é proposital". É proposital porque o load_dotenv() precisa rodar antes, senão mercadopago_config.py leria os.environ.get("MP_ACCESS_TOKEN") vazio mesmo que ele esteja no seu .env. Fazemos exatamente a mesma coisa que já é feita para o catalog.
+
+
+
 # --- INÍCIO integração IA NAP+ ---
 # Módulos padrão do Python (nenhuma dependência nova em requirements.txt)
 # usados só para encaminhar a mensagem ao serviço Node da IA-NAP.
@@ -21,6 +27,8 @@ import time
 import threading
 import urllib.request
 import urllib.error
+import estoque_reserva
+import mercadopago_client
 # --- FIM integração IA NAP+ ---
 
 app = Flask(__name__)
@@ -208,6 +216,11 @@ def _next_id(prefix, items):
         m=re.search(r"(\d+)$", str(item.get("id","")))
         if m: nums.append(int(m.group(1)))
     return f"{prefix}-{(max(nums) if nums else 0)+1:04d}"
+
+# Reserva de estoque dos pedidos (Etapa 2 da integração com o Mercado Pago):
+# usa os MESMOS ADMIN_DATA/_ADMIN_LOCK/_persist_admin acima e o catalog já
+# criado no topo do arquivo — não duplica nada, só organiza.
+estoque = estoque_reserva.ReservaDeEstoque(ADMIN_DATA, _ADMIN_LOCK, _persist_admin, catalog)
 
 
 # ============================================================
@@ -561,6 +574,76 @@ def checkout():
     return render_template("checkout.html")
 
 
+@app.get("/pagamento/retorno")
+def pagamento_retorno():
+    """Página para onde o Mercado Pago redireciona o cliente após o checkout.
+
+    A confirmação de verdade do pagamento NUNCA acontece aqui — só pelo
+    webhook (Etapa 4). Esta página é só uma tela de aviso para o cliente.
+    """
+    status = request.args.get("status", "")
+    return render_template("pagamento_retorno.html", status=status)
+
+@app.post(mp_config.MP_WEBHOOK_PATH)
+def mercadopago_webhook():
+    data_id = request.args.get("data.id", "")
+    x_signature = request.headers.get("X-Signature", "")
+    x_request_id = request.headers.get("X-Request-Id", "")
+
+    assinatura_valida = mercadopago_client.validar_assinatura_webhook(
+        x_signature=x_signature,
+        x_request_id=x_request_id,
+        data_id=data_id,
+        secret=mp_config.MP_WEBHOOK_SECRET,
+    )
+    if not assinatura_valida:
+        print("[NAP+] Webhook Mercado Pago: assinatura inválida, notificação ignorada.")
+        return "", 401
+
+    corpo = request.get_json(silent=True) or {}
+    if corpo.get("type") != "order":
+        # Não é uma notificação de order (pode ser de outro tipo de evento);
+        # confirmamos o recebimento mas não fazemos nada com ela.
+        return "", 200
+
+    order_id_mp = (corpo.get("data") or {}).get("id") or data_id
+    if not order_id_mp:
+        return "", 200
+
+    try:
+        order_info = mercadopago_client.consultar_order(
+            api_base_url=mp_config.MP_API_BASE_URL,
+            access_token=mp_config.MP_ACCESS_TOKEN,
+            order_id=order_id_mp,
+        )
+    except mercadopago_client.MercadoPagoError as e:
+        print(f"[NAP+] Webhook Mercado Pago: erro ao consultar order: {e}")
+        # Retornamos 500 para o Mercado Pago tentar reenviar mais tarde
+        # (pode ter sido um problema temporário de rede).
+        return "", 500
+
+    nosso_pedido_id = order_info.get("external_reference")
+    status_mp = order_info.get("status")
+
+    if not nosso_pedido_id:
+        print(f"[NAP+] Webhook Mercado Pago: order {order_id_mp} sem external_reference.")
+        return "", 200
+
+    try:
+        if status_mp == "processed":
+            estoque.confirmar_pagamento_pedido(nosso_pedido_id)
+        elif status_mp in ("failed", "canceled"):
+            estoque.liberar_reserva_pedido(
+                nosso_pedido_id, motivo=f"Pagamento {status_mp} (Mercado Pago)"
+            )
+        # Outros status (created, processing, action_required) ainda não são
+        # finais: não fazemos nada e esperamos a próxima notificação.
+    except ValueError as e:
+        print(f"[NAP+] Webhook Mercado Pago: {e}")
+
+    return "", 200
+
+
 @app.get("/login")
 def login():
     # Tela de login do cliente. Somente frontend: a autenticação real
@@ -604,9 +687,19 @@ def admin_catalog_check():
         return jsonify({"error": str(e)}), e.status
 
 
+def _com_estoque_disponivel(product):
+    """Mostra, no lugar do estoque total, quanto ainda pode ser vendido agora
+    (descontando as unidades já reservadas por pedidos aguardando pagamento)."""
+    produto = dict(product)
+    produto["stock"] = estoque.estoque_disponivel(produto["id"], produto["stock"])
+    return produto
+
+#Explicação didática: _com_estoque_disponivel pega o produto como já vem do catálogo (com o estoque total, de verdade, do Supabase) e troca só o número do campo "stock" pelo valor calculado por estoque.estoque_disponivel(...) — aquele que desconta as reservas ativas. O nome do campo continua "stock" de propósito, para não precisar mudar nada no products.js do frontend — ele continua lendo o mesmo campo de sempre, só que agora o número já vem "descontado".
+
 @app.get("/api/products")
 def api_products():
-    available = [p for p in catalog.list_all() if p["stock"] > 0]
+    produtos = [_com_estoque_disponivel(p) for p in catalog.list_all()]
+    available = [p for p in produtos if p["stock"] > 0]
     return jsonify(available)
 
 
@@ -615,7 +708,7 @@ def api_product(product_id):
     product = catalog.get(product_id)
     if not product:
         return jsonify({"error": "Produto não encontrado"}), 404
-    return jsonify(product)
+    return jsonify(_com_estoque_disponivel(product))
 
 
 # ============================================================
@@ -757,10 +850,10 @@ def ai_chat():
 # ============================================================
 # API - PEDIDO / CHECKOUT
 # ------------------------------------------------------------
-# Cria o pedido de verdade: confere o estoque no banco, RESERVA as unidades
-# (desconta do estoque) e registra o pedido no painel como "Aguardando pagamento".
-# Ainda NÃO há gateway de pagamento: a loja confirma o pagamento combinado com o
-# cliente (e-mail informado no pedido) e muda o status para "Pago" no painel.
+# Cria o pedido de verdade: confere o estoque DISPONÍVEL no banco (descontando
+# reservas de outros pedidos pendentes) e RESERVA as unidades por tempo limitado
+# (ver estoque_reserva.py) — o estoque real só é debitado quando o pagamento for
+# confirmado de fato (Etapa 3.2, com o Mercado Pago).
 # Dados de cartão nunca passam por aqui. O CPF/CNPJ é exigido mas não é gravado.
 # ============================================================
 _ORDER_LOCK = threading.Lock()  # um pedido por vez neste processo (evita vender o mesmo estoque duas vezes)
@@ -808,53 +901,70 @@ def payment():
             product = by_id.get(pid)
             if not product:
                 return jsonify({"success": False, "message": f"Produto {pid} não encontrado."}), 400
-            if quantity > product["stock"]:
+            disponivel = estoque.estoque_disponivel(product["id"], product["stock"])
+            if quantity > disponivel:
                 return jsonify({"success": False, "message": f"Estoque insuficiente para {product['name']}."}), 400
             subtotal = round(product["price"] * quantity, 2)
             total += subtotal
-            lines.append({"id": product["id"], "name": product["name"], "quantity": quantity,
-                          "subtotal": subtotal, "_stock": product["stock"]})
+            lines.append({"id": product["id"], "name": product["name"], "quantity": quantity, "subtotal": subtotal})
 
-        # Reserva o estoque; se algum desconto falhar, devolve os que já foram descontados.
-        done = []
-        try:
-            for line in lines:
-                catalog.update(line["id"], {"stock": line["_stock"] - line["quantity"]})
-                done.append(line)
-        except Exception:
-            for line in done:
-                try:
-                    catalog.update(line["id"], {"stock": line["_stock"]})
-                except Exception:
-                    pass
-            raise
+        order = {
+            "id": _next_id("PED", ADMIN_DATA["orders"]),
+            "customer": name,
+            "email": email,
+            "date": datetime.now().strftime("%Y-%m-%d"),
+            "total": round(total, 2),
+            "status": "Aguardando pagamento",
+            "items": sum(l["quantity"] for l in lines),
+            "payment": "A combinar",
+            "lines": lines,
+        }
+        estoque.reservar_estoque_pedido(order)
 
-        public_lines = [{k: v for k, v in l.items() if k != "_stock"} for l in lines]
-        with _ADMIN_LOCK:
-            order = {
-                "id": _next_id("PED", ADMIN_DATA["orders"]),
-                "customer": name,
-                "email": email,
-                "date": datetime.now().strftime("%Y-%m-%d"),
-                "total": round(total, 2),
-                "status": "Aguardando pagamento",
-                "items": sum(l["quantity"] for l in lines),
-                "payment": "A combinar",
-                "lines": public_lines,
-            }
-            ADMIN_DATA["orders"].insert(0, order)
-            _persist_admin()
+    # Sem o Mercado Pago configurado (.env incompleto), o site continua
+    # funcionando no modo antigo: o pedido fica reservado e combinado por e-mail.
+    if not mp_config.MP_CONFIGURED:
+        return jsonify({
+            "success": True,
+            "status": "pending",
+            "message": "Pedido recebido! Ele fica aguardando a confirmação do pagamento.",
+            "order": {"id": order["id"], "customer": {"name": name, "email": email},
+                      "items": lines, "total": order["total"]},
+        })
+
+    try:
+        resultado = mercadopago_client.criar_order(
+            api_base_url=mp_config.MP_API_BASE_URL,
+            access_token=mp_config.MP_ACCESS_TOKEN,
+            external_reference=order["id"],
+            payer_email=email,
+            lines=lines,
+            success_url=mp_config.return_url(),
+            failure_url=mp_config.return_url(),
+            pending_url=mp_config.return_url(),
+            notification_url=mp_config.notification_url(),
+        )
+    except mercadopago_client.MercadoPagoError as e:
+        estoque.liberar_reserva_pedido(order["id"], motivo="Erro ao iniciar pagamento")
+        print(f"[NAP+] Mercado Pago: {e}")
+        return jsonify({"success": False, "message": "Não foi possível iniciar o pagamento. Tente novamente."}), 502
+
+    order["mp_order_id"] = resultado["id"]
+    order["payment"] = "Mercado Pago"
+    _persist_admin()
 
     return jsonify({
         "success": True,
-        "status": "pending",
-        "message": "Pedido recebido! Ele fica aguardando a confirmação do pagamento.",
+        "status": "redirect",
+        "message": "Pedido recebido! Você será redirecionado para o pagamento.",
+        "checkout_url": resultado["checkout_url"],
         "order": {"id": order["id"], "customer": {"name": name, "email": email},
-                  "items": public_lines, "total": order["total"]},
+                  "items": lines, "total": order["total"]},
     })
 
+#Explicação didática: se o .env não tiver MP_ACCESS_TOKEN/MP_WEBHOOK_SECRET/APP_BASE_URL completos, a loja não quebra — ela continua se comportando exatamente como antes (modo "combinar por e-mail"). Só quando o Mercado Pago está configurado é que tentamos criar a Order de verdade. Se der erro (rede caiu, token errado), chamamos estoque.liberar_reserva_pedido(...) — devolvendo o estoque reservado na hora, porque não faz sentido segurar produto reservado para um pagamento que nem começou.
 
 if __name__ == "__main__":
     # debug só com FLASK_DEBUG=1: o depurador do Werkzeug não pode ficar ligado por padrão
     # agora que o app tem credenciais do banco no ambiente.
-    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")

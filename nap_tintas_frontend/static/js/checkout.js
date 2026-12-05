@@ -127,7 +127,14 @@ async function submitPayment(event) {
             throw new Error(data.message || "Não foi possível criar o pedido.");
         }
 
+        if (data.checkout_url) {
+            localStorage.removeItem(CART_KEY);
+            window.location.href = data.checkout_url;
+            return;
+        }
+
         result.innerHTML = `
+        
             <div class="success-message">
                 <strong>Pedido recebido!</strong>
                 <p>Número: ${escapeHtml(data.order.id)}</p>
