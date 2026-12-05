@@ -1,5 +1,5 @@
 {% from "partials/_macros.html" import icon %}
-{# Menu ÚNICO — igual em todas as páginas. A página atual é destacada. #}
+{# Menu do site (a página atual fica destacada) #}
 <header class="site-header">
     {% include "partials/_logo.html" %}
 
@@ -11,7 +11,7 @@
         <a href="{{ url_for('home') }}#recomendador">Recomendador IA</a>
         <a href="{{ url_for('produtos') }}"{% if request.endpoint == 'produtos' %} aria-current="page"{% endif %}>Produtos</a>
         <div class="nav-actions">
-            {# Conta do cliente: common.js troca o ícone de entrar pela inicial do nome + botão sair quando há sessão #}
+            {# Com o cliente logado, o common.js mostra a inicial do nome e o botão sair #}
             <a id="account-link" class="account-btn" href="{{ url_for('login', next=request.path) }}" aria-label="Entrar na sua conta" title="Entrar">{{ icon('user') }}</a>
             <span id="account-menu" class="account-menu" hidden>
                 <span id="account-avatar" class="account-avatar" role="img"></span>

@@ -1,4 +1,4 @@
-// tests/server.test.js - testa a rota HTTP POST /api/chat de ponta a ponta (sem Gemini real).
+// Testes da rota POST /api/chat (sem Gemini real)
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -61,7 +61,7 @@ test("POST /api/chat rejeita mensagem vazia com 400", async () => {
   }
 });
 
-// --- Rate limit: o limite é por visitante (IP repassado pelo Flask em X-Forwarded-For), não por 127.0.0.1 ---
+// --- Limite por visitante (IP que o Flask repassa em X-Forwarded-For) ---
 
 test("rate limit: bloqueia o IP que passou do limite com 429 e Retry-After", async () => {
   const server = await startServer({ ...config, rateLimitPerMinute: 2 });
@@ -83,7 +83,7 @@ test("rate limit: um visitante bloqueado NÃO bloqueia os outros (IPs diferentes
   try {
     assert.equal((await postChat(port, { message: "Quero pintar a sala." }, { "X-Forwarded-For": "200.1.1.1" })).status, 200);
     assert.equal((await postChat(port, { message: "Quero pintar a sala." }, { "X-Forwarded-For": "200.1.1.1" })).status, 429);
-    // outro visitante, mesma conexão 127.0.0.1 (como acontece via Flask): continua liberado
+    // outro visitante pela mesma conexão 127.0.0.1 continua liberado
     assert.equal((await postChat(port, { message: "Quero pintar a sala." }, { "X-Forwarded-For": "200.2.2.2" })).status, 200);
   } finally {
     server.close();

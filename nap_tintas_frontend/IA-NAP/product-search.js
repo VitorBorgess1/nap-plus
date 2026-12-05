@@ -1,33 +1,30 @@
-// product-search.js - lógica DETERMINÍSTICA (sem IA) que cruza a necessidade do cliente com o catálogo.
-// Aqui é decidido o que é compatível, o que está em estoque e a ordem das recomendações.
-// O Gemini NUNCA decide estoque, preço ou existência de produto: isso é tudo feito aqui.
+// Busca de produtos: cruza o que o cliente pediu com o catálogo, sem usar IA.
+// Estoque, preço e compatibilidade são decididos aqui, não pelo Gemini.
 
-// Remove acentos e maiúsculas para comparar textos ("Umidade" == "umidade", "Fachada" == "fachada").
+// Minúsculas e sem acento, para comparar textos
 function normalizeText(value) {
   return String(value || "")
-    .toLowerCase() // tudo minúsculo
-    .normalize("NFD") // separa letras dos acentos
-    .replace(/[\u0300-\u036f]/g, "") // apaga os acentos
-    .trim(); // tira espaços das pontas
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
 }
 
-// Dois termos "combinam" se forem iguais ou um estiver contido no outro (mínimo 4 letras, evita ruído).
+// Iguais, ou um contido no outro (com pelo menos 4 letras)
 function termsMatch(a, b) {
   const x = normalizeText(a);
   const y = normalizeText(b);
-  if (!x || !y) return false; // vazio nunca combina
-  if (x === y) return true; // iguais
-  const [short, long] = x.length <= y.length ? [x, y] : [y, x]; // menor e maior
-  return short.length >= 4 && long.includes(short); // o menor está dentro do maior
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short.length >= 4 && long.includes(short);
 }
 
-// Lista sem repetidos e sem vazios.
 function unique(list) {
   return [...new Set(list.filter(Boolean))];
 }
 
-// Monta o "vocabulário" do catálogo: os valores reais que existem nos produtos.
-// O Gemini recebe isso para escolher SOMENTE termos que existem (não inventa categorias).
+// Valores que existem no catálogo. Vai no prompt para o Gemini escolher só termos reais.
 function buildVocabulary(products) {
   return {
     categories: unique(products.map((p) => p.category)),
@@ -40,28 +37,27 @@ function buildVocabulary(products) {
   };
 }
 
-// Conta quantos termos da lista "wanted" combinam com valores da lista "field".
+// Quantos termos de "wanted" combinam com algum valor de "field"
 function countMatches(wanted, field) {
   return wanted.filter((w) => field.some((f) => termsMatch(w, f))).length;
 }
 
-// Palavras que indicam ambiente externo / interno (usadas só para dar um pequeno bônus).
+// Palavras que indicam ambiente externo / interno
 const EXTERNAL_WORDS = ["externa", "externo", "exterior", "fachada", "calcada", "garagem", "quadra", "portao", "telhado", "muro", "jardim"];
 const INTERNAL_WORDS = ["interna", "interno", "interior", "sala", "quarto", "banheiro", "cozinha", "lavanderia", "escritorio", "corredor", "lavabo", "closet"];
 
-// [CATÁLOGO NOVO] Os ambientes do banco são genéricos ("Interior" / "Exterior"), não cômodos ("Sala", "Quarto").
-// Estas funções ligam o tipo de ambiente que a IA entendeu (interno/externo) ao termo usado no catálogo.
+// No banco os ambientes são "Interior" / "Exterior", então convertemos interno/externo para esses termos
 const GENERIC_ENVS = ["interior", "exterior", "interno", "externo"];
 function environmentTypeTerm(type) {
   return type === "externo" ? "Exterior" : type === "interno" ? "Interior" : null;
 }
 
-// Palavras genéricas que não servem para confirmar um PROBLEMA na descrição do produto (ex.: "tinta", "parede").
+// Palavras ignoradas ao procurar o problema do cliente na descrição
 const PROBLEM_STOPWORDS = ["tinta", "tintas", "para", "com", "sem", "muito", "muita", "esta", "estou", "parede", "paredes", "pintura", "pintar", "casa", "quarto", "sala", "cozinha", "banheiro", "interno", "externo", "interior", "exterior", "ambiente", "produto", "area", "externa", "interna", "problema"];
-// Palavras que não ajudam a identificar uma COR (ex.: "azul claro" -> só "azul" importa).
+// Palavras ignoradas ao comparar cores ("azul claro" -> "azul")
 const COLOR_STOPWORDS = ["claro", "clara", "escuro", "escura", "cor", "tom", "tons", "bem", "muito", "forte", "suave", "vivo", "neutro", "tipo"];
 
-// Cores cadastradas do produto (coluna "cores" do Supabase chega em details; aceita lista ou texto separado por vírgula).
+// Cores do produto (a coluna "cores" do Supabase vem dentro de details)
 function productColors(product) {
   const d = product.details || {};
   const raw = product.colors ?? product.color ?? d.cores ?? d.cor ?? d.colors ?? d.color;
@@ -70,14 +66,12 @@ function productColors(product) {
   return [];
 }
 
-// Palavras que realmente identificam uma cor (tira "claro", "escuro", "tom"...).
 function colorWords(text) {
   return normalizeText(text).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !COLOR_STOPWORDS.includes(w));
 }
 
-// Cores VIZINHAS (tons próximos / roda de cores), em palavras que costumam aparecer em nomes de cores de tinta.
-// É só uma lista de PALAVRAS DE BUSCA: a IA nunca diz que uma cor existe se ela não estiver no cadastro do produto.
-// Soma-se ao "color_related" que o Gemini sugere, para o resultado não depender da sorte do Gemini lembrar de cada tom.
+// Tons próximos de cada cor, usados só como palavras de busca nas cores cadastradas.
+// Completa o "color_related" que vem do Gemini.
 const COLOR_NEIGHBORS = {
   marrom: ["bronze", "tabaco", "conhaque", "camurca", "terracota", "caramelo", "cafe", "chocolate", "castanho", "canela", "ferrugem", "bege", "areia"],
   bege: ["areia", "camurca", "palha", "creme", "marfim", "caqui", "nude", "marrom"],
@@ -98,17 +92,16 @@ const COLOR_NEIGHBORS = {
   preto: ["grafite", "chumbo", "carvao", "ebano"],
 };
 
-// Compara a cor pedida com as cores cadastradas do produto e separa em dois grupos:
-//   exact   = a cor pedida mesmo (ex.: pediu "azul" -> "Azul Sereno", "Azul Royal"; pediu "marrom" -> "Marrom Tabaco")
-//   similar = tons PRÓXIMOS (ex.: pediu "azul ciano" e só há "Azul Sereno": mesmo azul, mas não é o ciano).
-// As cores vizinhas na roda de cores ("color_related") vêm do Gemini, mas só valem se existirem no cadastro do produto.
+// Separa as cores do produto em:
+//   exact: a cor pedida (pediu "azul" -> "Azul Sereno", "Azul Royal")
+//   similar: tons próximos (pediu "azul ciano" e só tem "Azul Sereno")
 function colorMatches(product, need) {
   const result = { exact: [], similar: [] };
   if (!need.color) return result;
   const asked = normalizeText(need.color);
   const askedWords = colorWords(need.color);
-  const neighbors = askedWords.flatMap((w) => COLOR_NEIGHBORS[w] || []); // vizinhas da tabela fixa
-  const related = unique([...(need.color_related || []), ...neighbors].flatMap(colorWords)); // + sugestões do Gemini
+  const neighbors = askedWords.flatMap((w) => COLOR_NEIGHBORS[w] || []);
+  const related = unique([...(need.color_related || []), ...neighbors].flatMap(colorWords));
   for (const color of productColors(product)) {
     const name = normalizeText(color);
     const isExact = name.includes(asked) || asked.includes(name) || (askedWords.length > 0 && askedWords.every((w) => name.includes(w)));
@@ -118,7 +111,7 @@ function colorMatches(product, need) {
   return result;
 }
 
-// Deduz interno/externo pelo ambiente citado quando o Gemini não preencheu o tipo (ex.: "quarto" -> interno).
+// Deduz interno/externo pelo ambiente citado ("quarto" -> interno)
 function inferEnvironmentType(need) {
   if (need.environment_type) return need.environment_type;
   const env = normalizeText(need.environment);
@@ -128,7 +121,7 @@ function inferEnvironmentType(need) {
   return null;
 }
 
-// Texto do produto onde procuramos o assunto do cliente (nome, descrição, tags, finalidades e colunas extras; sem as cores).
+// Texto do produto usado na busca do problema (sem as cores)
 function productSearchText(product) {
   const extras = Object.entries(product.details || {})
     .filter(([key]) => !["cor", "cores", "color", "colors"].includes(normalizeText(key)))
@@ -136,8 +129,8 @@ function productSearchText(product) {
   return normalizeText([product.name, product.category, product.finish, product.coverage, product.description, ...product.tags, ...product.purposes, ...extras].join(" "));
 }
 
-// O problema que o cliente descreveu (ex.: "mofo", "umidade") aparece no cadastro do produto?
-// true/false; null quando o cliente não descreveu um problema específico.
+// O problema citado (mofo, umidade...) aparece no cadastro do produto?
+// Retorna null se o cliente não citou problema.
 function problemMentioned(product, need) {
   const terms = unique(
     [need.problem, ...(need.search_terms || [])]
@@ -149,27 +142,24 @@ function problemMentioned(product, need) {
   return terms.some((t) => text.includes(t));
 }
 
-// Palavras comuns que não ajudam a identificar um produto pelo nome.
+// Palavras ignoradas na busca pelo nome do produto
 const GENERIC_WORDS = ["tinta", "para", "de", "da", "do", "com", "uma", "um", "the"];
 
-// Calcula a pontuação de compatibilidade de UM produto com a necessidade do cliente.
+// Pontuação de compatibilidade de um produto com o pedido
 function scoreProduct(product, need) {
   const hints = need.catalog_hints || {};
-  let score = 0; // pontuação total
-  const reasons = []; // motivos legíveis (enviados ao Gemini para explicar)
-  let genericEnvPoints = 0; // [CORREÇÃO] pontos vindos só do ambiente GENÉRICO (Interior/Exterior): sozinhos não provam que o produto serve
-  const notes = []; // avisos de possível incompatibilidade (também enviados ao Gemini)
+  let score = 0;
+  const reasons = []; // motivos, enviados ao Gemini
+  let genericEnvPoints = 0; // pontos que vieram só de Interior/Exterior
+  const notes = []; // ressalvas, também enviadas ao Gemini
 
-  // Termos livres que o cliente/IA citou (problema, superfície etc.).
   const freeTerms = unique([need.problem, need.surface, ...(need.search_terms || [])]);
-  // Ambientes desejados (o dito pelo cliente + os sugeridos a partir do vocabulário).
   const envType = inferEnvironmentType(need); // "interno" / "externo" / null
   const typeTerm = environmentTypeTerm(envType); // "Interior" / "Exterior" / null
   const wantedEnvs = unique([need.environment, typeTerm, ...(hints.environments || [])]);
 
-  // Categoria compatível: +4. [CATÁLOGO NOVO] O banco agora tem tintas, limpeza, inseticidas etc. Se o cliente pediu um
-  // tipo de produto (a IA escolheu categorias do vocabulário) e este produto é de OUTRA categoria, perde 5 pontos:
-  // evita sugerir inseticida "de área externa" para quem quer pintar a fachada.
+  // Categoria: +4. Se o cliente pediu uma categoria e o produto é de outra, -5
+  // (evita sugerir inseticida para quem quer pintar a fachada)
   const wantedCategories = hints.categories || [];
   if (wantedCategories.some((c) => termsMatch(c, product.category))) {
     score += 4;
@@ -189,13 +179,12 @@ function scoreProduct(product, need) {
     score += tagHits * 2;
     reasons.push("tags compatíveis");
   }
-  // Ambiente compatível: +3
-  // [CATÁLOGO NOVO] Produto com ambiente "Sala"/"Quarto" também serve a quem pediu ambiente INTERNO (e "Fachada"/"Portão" a externo).
+  // Ambiente: +3 (produto para "Sala" também conta como interno)
   const productEnvTypes = product.environments.map((e) => inferEnvironmentType({ environment: e })).filter(Boolean);
   const typeHit = Boolean(envType) && productEnvTypes.includes(envType);
   const envHit = countMatches(wantedEnvs, product.environments) > 0 || typeHit;
-  // [CORREÇÃO] Local citado EXPLICITAMENTE no cadastro (ex.: "Quarto", "Fachada", "Portão") vale +2 e conta como evidência real,
-  // então produtos que listam o cômodo pedido passam na frente dos que só dizem "Interior"/"Exterior".
+  // Ambiente específico no cadastro ("Quarto", "Fachada"): +2, para ficar na frente
+  // dos produtos que só dizem "Interior"/"Exterior"
   const specificEnvs = wantedEnvs.filter((e) => !GENERIC_ENVS.includes(normalizeText(e)));
   const specificEnvHit = specificEnvs.some((w) => product.environments.some((f) => termsMatch(w, f)));
   if (envHit) {
@@ -207,31 +196,30 @@ function scoreProduct(product, need) {
     score += 2;
     reasons.push("ambiente específico citado no cadastro");
   }
-  // Superfície compatível: +2. [CATÁLOGO NOVO] Se o cliente quer uma superfície (ex.: parede/alvenaria) e o produto
-  // lista outras superfícies (ex.: só madeira e metal), perde 8 pontos (na prática, sai da lista): esmalte não serve para parede.
+  // Superfície: +2. Se o produto é para outras superfícies, -8 e na prática sai da lista
+  // (esmalte de madeira/metal não serve para parede)
   const wantedSurfaces = hints.surfaces || [];
   const surfaceHit = countMatches(unique([need.surface, ...wantedSurfaces]), product.surface) > 0;
   if (surfaceHit) {
     score += 2;
     reasons.push("superfície compatível");
   } else if (wantedSurfaces.length && product.surface.length) {
-    score -= 8; // superfície explicitamente diferente (ex.: esmalte de madeira/metal para PAREDE): sai da lista
+    score -= 8;
     notes.push(`As superfícies indicadas no catálogo para este produto (${product.surface.join(", ")}) não incluem a que o cliente pediu.`);
   }
-  // [CATÁLOGO NOVO] COR NUNCA decide se o produto serve para o caso (isso é ambiente/superfície/categoria).
-  // Ela só serve para ORDENAR os produtos que já servem e para informar cores exatas/próximas. Por isso não soma pontos.
+  // A cor não soma pontos: só serve para ordenar os produtos que já atendem
   const colors = colorMatches(product, need);
   if (colors.exact.length) reasons.push("cor pedida disponível no cadastro");
   else if (colors.similar.length) reasons.push("tons próximos da cor pedida no cadastro");
   else if (need.color && productColors(product).length) notes.push(`Este produto não tem, entre as cores cadastradas, a cor "${need.color}" nem tons próximos.`);
-  // Termos citados aparecendo no nome/descrição: +1 cada (máx. 2)
+  // Termos no nome/descrição: +1 cada (máx. 2)
   const text = normalizeText(`${product.name} ${product.description}`);
   const textHits = Math.min(2, freeTerms.filter((t) => normalizeText(t).length >= 4 && text.includes(normalizeText(t))).length);
   if (textHits) {
     score += textHits;
     reasons.push("descrição menciona o assunto");
   }
-  // Produto citado pelo nome: +10 (nome igual/contido) ou +8 (todas as palavras do pedido estão no nome).
+  // Produto citado pelo nome: +10 (nome igual/contido) ou +8 (todas as palavras estão no nome)
   if (need.product_name) {
     const asked = normalizeText(need.product_name);
     const nameText = normalizeText(product.name);
@@ -254,70 +242,67 @@ function scoreProduct(product, need) {
     score += 2;
     reasons.push(`acabamento ${product.finish}`);
   }
-  // Bônus pequeno para ambiente externo/interno conforme o catálogo indica.
+  // +1 se a descrição indica o mesmo tipo de ambiente
   const productText = normalizeText([product.description, ...product.purposes, ...product.environments, ...product.tags].join(" "));
   if (need.environment_type === "externo" && EXTERNAL_WORDS.some((w) => productText.includes(w))) { score += 1; if (!specificEnvHit) genericEnvPoints += 1; }
   if (need.environment_type === "interno" && INTERNAL_WORDS.some((w) => productText.includes(w))) { score += 1; if (!specificEnvHit) genericEnvPoints += 1; }
 
-  // Aviso honesto: o cliente citou um ambiente e o produto NÃO lista esse ambiente.
-  // Se o catálogo só usa termos genéricos (Interior/Exterior) e não sabemos o tipo pedido, não dá para julgar: sem aviso.
+  // Ressalva quando o produto não lista o ambiente pedido
+  // (se o produto só tem Interior/Exterior e não sabemos o tipo pedido, não avisa)
   const askedEnv = need.environment || typeTerm;
   const onlyGenericEnvs = product.environments.length > 0 && product.environments.every((e) => GENERIC_ENVS.includes(normalizeText(e)));
   if (askedEnv && product.environments.length && !envHit && !(onlyGenericEnvs && !typeTerm)) {
     notes.push(`O catálogo indica este produto para: ${product.environments.join(", ")} (e não para "${askedEnv}").`);
   }
-  // [CATÁLOGO NOVO] O cadastro diz explicitamente que o produto é de OUTRO tipo de ambiente (ex.: só Interior e o cliente
-  // quer área externa): perde 3 pontos para não competir com produtos próprios para o ambiente pedido.
+  // Produto de outro tipo de ambiente: -3
   if (typeTerm && product.environments.length && !envHit) score -= 3;
-  // [CORREÇÃO] Se SÓ o tipo genérico de ambiente bate (nenhuma categoria, finalidade, tag, superfície, texto, nome, marca ou local específico),
-  // isso não prova que o produto serve: limita abaixo da pontuação mínima. Ex.: "piso de garagem" não deve sugerir inseticida nem tinta de parede.
+  // Se só o ambiente genérico bateu, isso não prova que o produto serve: fica abaixo do mínimo
+  // (ex.: "piso de garagem" não deve sugerir inseticida nem tinta de parede)
   if (score - genericEnvPoints < 1) score = Math.min(score, 3);
   return { score, reasons, notes, matchingColors: colors.exact, similarColors: colors.similar, problemMentioned: problemMentioned(product, need) };
 }
 
-// Nível de compatibilidade legível a partir da pontuação.
+// Nível de compatibilidade pela pontuação
 function levelFromScore(score) {
   if (score >= 8) return "alta";
   if (score >= 5) return "média";
   return "baixa";
 }
 
-// Chave de ordenação por preço: produto sem preço cadastrado (0) vai para o fim do empate (não vira "o mais barato").
+// Produto sem preço vai para o fim na ordenação por preço
 function priceKey(product) {
   return product.price > 0 ? product.price : Number.MAX_SAFE_INTEGER;
 }
 
-// Função principal: recebe TODOS os produtos + a necessidade e devolve disponíveis e indisponíveis.
+// Retorna os produtos compatíveis separados em disponíveis e sem estoque
 function searchProducts(products, need, options = {}) {
-  const max = options.max || 4; // quantos produtos no máximo
-  const minScore = options.minScore ?? 4; // pontuação mínima para ser considerado compatível
-  const budget = typeof need.budget === "number" && need.budget > 0 ? need.budget : null; // orçamento válido
+  const max = options.max || 4;
+  const minScore = options.minScore ?? 4;
+  const budget = typeof need.budget === "number" && need.budget > 0 ? need.budget : null;
 
-  // Pontua todos os produtos.
   const scored = products.map((product) => ({ product, ...scoreProduct(product, need) }));
 
-  // Monta a lista final a partir de um limite mínimo de pontuação.
   const build = (threshold) => {
-    const relevant = scored.filter((s) => s.score >= threshold); // só os compatíveis
+    const relevant = scored.filter((s) => s.score >= threshold);
     const decorate = (s) => ({
       product: s.product,
       score: s.score,
       compatibility: levelFromScore(s.score),
       reasons: s.reasons,
       notes: s.notes,
-      // Cabe no orçamento? [CATÁLOGO NOVO] Preço 0/vazio = "ainda não cadastrado": não dá para afirmar nada (null).
+      // null quando não há orçamento ou o produto não tem preço
       within_budget: budget === null || !(s.product.price > 0) ? null : s.product.price <= budget,
-      matching_colors: s.matchingColors, // cores cadastradas que SÃO a cor pedida
-      similar_colors: s.similarColors, // cores cadastradas PRÓXIMAS da pedida (mesma família/vizinhas na roda de cores)
-      color_rank: s.matchingColors.length ? 2 : s.similarColors.length ? 1 : 0, // cor exata > tom próximo > sem cor
-      problem_in_description: s.problemMentioned, // o problema citado aparece no cadastro do produto?
+      matching_colors: s.matchingColors,
+      similar_colors: s.similarColors,
+      color_rank: s.matchingColors.length ? 2 : s.similarColors.length ? 1 : 0,
+      problem_in_description: s.problemMentioned,
     });
-    // DISPONÍVEIS: estoque > 0. Ordena: dentro do orçamento, maior pontuação, menor preço.
+    // Ordem: dentro do orçamento, cor, pontuação, preço
     const available = relevant
       .filter((s) => s.product.stock > 0)
       .map(decorate)
       .sort((a, b) => (b.within_budget === true) - (a.within_budget === true) || b.color_rank - a.color_rank || b.score - a.score || priceKey(a.product) - priceKey(b.product) || 0);
-    // INDISPONÍVEIS: estoque <= 0 (podem ser citados, mas nunca vendidos como disponíveis).
+    // Sem estoque: podem ser citados, mas não oferecidos
     const unavailable = relevant
       .filter((s) => s.product.stock <= 0)
       .map(decorate)
@@ -325,9 +310,9 @@ function searchProducts(products, need, options = {}) {
     return { available, unavailable };
   };
 
-  let { available, unavailable } = build(minScore); // busca normal
-  let relaxed = false; // indica se precisou relaxar o critério
-  // Se o produto ideal está sem estoque e não sobrou nada, procura alternativas menos compatíveis.
+  let { available, unavailable } = build(minScore);
+  let relaxed = false;
+  // Se só achou produtos sem estoque, procura alternativas com pontuação menor
   if (available.length === 0 && unavailable.length > 0) {
     const second = build(2);
     if (second.available.length > 0) {
@@ -338,8 +323,8 @@ function searchProducts(products, need, options = {}) {
   }
 
   return {
-    available: available.slice(0, max), // limita a quantidade
-    unavailable: unavailable.slice(0, 2), // cita no máximo 2 indisponíveis
+    available: available.slice(0, max),
+    unavailable: unavailable.slice(0, 2),
     relaxed,
     budget,
   };

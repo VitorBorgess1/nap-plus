@@ -1,5 +1,4 @@
-// tests/helpers/fake-repository.js - repositório de produtos em memória (mesmo formato do produto real),
-// usado nos testes para poder forçar cenários como "estoque = 0" sem tocar no arquivo de dados de verdade.
+// Repositório de produtos em memória, para os testes poderem simular casos como estoque zerado
 
 const { normalizeProduct } = require("../../product-repository");
 
@@ -10,7 +9,7 @@ function createFakeRepository(products) {
   };
 }
 
-// Catálogo pequeno de teste, no MESMO formato do data/products.json real.
+// Catálogo de teste no mesmo formato do data/products.json
 const SAMPLE_PRODUCTS = [
   { id: 1, name: "Suvinil Fosco Completo", brand: "Suvinil", category: "Parede", finish: "Fosco", price: 189.9, stock: 12, coverage: "Até 350 m²", description: "Tinta acrílica fosca para paredes.", image: "", icon: "house", surface: ["Parede"], environments: ["Sala", "Quarto", "Fachada"], purposes: ["Pintura interna", "Pintura externa"], tags: ["parede", "cor"] },
   { id: 4, name: "Borracha Líquida Elástica", brand: "Quartzolit", category: "Piso", finish: "Acetinado", price: 169.9, stock: 6, coverage: "Até 4 m²/L", description: "Impermeabilizante elástico com proteção contra umidade e chuva.", image: "", icon: "hammer", surface: ["Piso"], environments: ["Garagem", "Calçada"], purposes: ["Pintar piso"], tags: ["piso", "umidade"] },

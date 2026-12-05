@@ -1,5 +1,5 @@
-// tests/nap-ai.test.js - Testes automatizados dos 10 cenários pedidos nas instruções (seção 21).
-// Rodar com: npm test   (usa o executor de testes nativo do Node, sem depender de internet/chave real)
+// Cenários principais da assistente, com Gemini falso.
+// Rodar com: npm test
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -50,14 +50,14 @@ test("Teste 5: orçamento de R$300 é interpretado e considerado", async () => {
   assert.equal(r.need.budget, 300);
 });
 
-// Teste 6 — cor (catálogo atual não tem campo de cor: IA não pode inventar)
+// Teste 6 — cor (o catálogo de teste não tem cor, então a IA não pode inventar)
 test("Teste 6: pedido de cor não inventa cor inexistente no catálogo", async () => {
   const ai = buildAI();
   const r = await ai.chat({ message: "Quero pintar minha sala de azul." });
   assert.ok(!/azul marinho|azul celeste|azul turquesa/i.test(r.message), "não deve inventar tom de azul específico");
 });
 
-// Teste 7 — pergunta incompleta: IA deve pedir mais informação, não recomendar às cegas
+// Teste 7 — pergunta incompleta: a IA deve pedir mais informação
 test("Teste 7: pedido vago gera pergunta complementar, não recomendação aleatória", async () => {
   const ai = buildAI();
   const r = await ai.chat({ message: "Preciso de uma tinta boa." });
@@ -82,11 +82,11 @@ test("Teste 9: pergunta fora do escopo é redirecionada para a NAP Tintas", asyn
   assert.match(r.message, /NAP Tintas/);
 });
 
-// Teste 10 — informação desconhecida: IA não pode inventar aplicação não documentada
+// Teste 10 — informação desconhecida: a IA não pode inventar aplicação
 test("Teste 10: aplicação não documentada não é inventada", async () => {
   const ai = buildAI();
   const r = await ai.chat({ message: "Qual o rendimento da tinta X em teto de gesso liso?" });
-  // Sem produtos compatíveis o suficiente, a IA deve admitir a limitação em vez de inventar.
+  // Sem produto compatível, a IA deve avisar em vez de inventar
   if (r.products.length === 0) {
     assert.match(r.message, /não encontrei informações|catálogo|equipe da NAP/i);
   } else {

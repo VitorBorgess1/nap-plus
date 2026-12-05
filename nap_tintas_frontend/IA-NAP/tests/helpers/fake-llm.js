@@ -1,5 +1,4 @@
-// tests/helpers/fake-llm.js - Gemini "falso" para os testes automatizados não dependerem de internet/chave.
-// Simula as duas etapas (interpretar / responder) com regras simples baseadas no texto da mensagem.
+// Gemini falso para os testes. Simula as duas etapas com regras simples pelo texto da mensagem.
 
 function lastUserText(contents) {
   const last = contents[contents.length - 1];
@@ -9,7 +8,7 @@ function lastUserText(contents) {
 function createFakeLLM() {
   return {
     async generateJson({ system, contents }) {
-      // ---------- Etapa 2 (responder): reconhece pelo prompt de sistema ----------
+      // Etapa 2 (reconhecida pelo prompt de sistema)
       if (system.includes("Você recebe um JSON com a necessidade")) {
         const userText = contents[0].parts[0].text;
         const factsMatch = userText.match(/DADOS REAIS DO SISTEMA:\n([\s\S]*)$/);
@@ -21,7 +20,7 @@ function createFakeLLM() {
         if (avail.length) message += `Recomendo: ${avail.map((p) => `${p.name} (${p.price_text})`).join(", ")}.`;
         return { message: message.trim(), recommended_ids: avail.map((p) => p.id) };
       }
-      // ---------- Etapa 1 (interpretar) ----------
+      // Etapa 1
       const text = lastUserText(contents).toLowerCase();
       const base = {
         intent: "product_recommendation", problem: null, environment: null, environment_type: null,

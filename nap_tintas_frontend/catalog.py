@@ -1,15 +1,9 @@
-"""catalog.py - ÚNICO ponto do Flask que sabe DE ONDE vêm os produtos.
+"""Leitura e gravação do catálogo de produtos.
 
-Espelha o IA-NAP/product-repository.js: o site (Flask) e a IA (Node) leem o MESMO
-catálogo, escolhido por PRODUCTS_SOURCE:
-
-  * "supabase" -> banco de dados (tabela de produtos + tabela de estoque). É o padrão.
-  * "json"     -> arquivo data/products.json (só para desenvolvimento sem banco).
-
-Só biblioteca padrão do Python (urllib): fala com a API REST do Supabase (PostgREST),
-do mesmo jeito que a IA-NAP faz.
-
-Regra de ouro: nenhuma rota do app.py lê produto de outro lugar que não seja este módulo.
+Funciona igual ao IA-NAP/product-repository.js, para o site e a IA verem os mesmos produtos.
+A fonte é escolhida pela variável PRODUCTS_SOURCE:
+  - "supabase": banco de dados (tabela de produtos + tabela de estoque). É o padrão.
+  - "json": arquivo data/products.json, para testar sem banco.
 """
 
 import json
@@ -22,10 +16,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-# ------------------------------------------------------------------
-# Nomes de colunas aceitos (mesma lista do IA-NAP/product-repository.js),
-# para a tabela do Supabase poder usar colunas em português ou inglês.
-# ------------------------------------------------------------------
+# Nomes de coluna aceitos, em português ou inglês (mesma lista da IA-NAP)
 FIELD_ALIASES = {
     "id": ["id", "product_id", "produto_id"],
     "name": ["name", "nome", "title", "titulo"],
@@ -52,13 +43,13 @@ KNOWN_COLUMNS = {c for names in FIELD_ALIASES.values() for c in names} | set(IGN
 STOCK_FK_COLUMNS = ["produto_id", "product_id"]
 STOCK_QTY_COLUMNS = ["quantidade", "quantity", "qtd", "estoque", "stock"]
 
-# Campos que o painel admin pode gravar (nome lógico -> aceito no payload).
+# Campos que o painel admin pode alterar
 WRITABLE_FIELDS = ["name", "brand", "category", "finish", "price", "coverage", "description",
                    "image", "icon", "surface", "environments", "purposes", "tags"]
 
 
 class CatalogError(Exception):
-    """Falha ao ler/gravar o catálogo. `status` é o código HTTP sugerido para a rota."""
+    """Erro de leitura/gravação do catálogo. `status` é o código HTTP da resposta."""
 
     def __init__(self, message, status=503):
         super().__init__(message)
@@ -67,7 +58,7 @@ class CatalogError(Exception):
 
 
 # ------------------------------------------------------------------
-# Normalização (igual à da IA-NAP, para os dois lados enxergarem o mesmo produto)
+# Normalização dos dados
 # ------------------------------------------------------------------
 def _pick(row, names):
     for n in names:
@@ -121,7 +112,7 @@ def is_active(row):
 
 
 def normalize_product(row):
-    """Linha crua (do banco ou do JSON) -> produto no formato que o site usa."""
+    """Converte uma linha do banco (ou do JSON) para o formato usado pelo site."""
     stock = to_number(_pick(row, FIELD_ALIASES["stock"]))
     return {
         "id": _pick(row, FIELD_ALIASES["id"]),
@@ -144,7 +135,7 @@ def same_id(a, b):
 
 
 # ------------------------------------------------------------------
-# Fonte JSON (desenvolvimento sem banco)
+# Catálogo em arquivo JSON
 # ------------------------------------------------------------------
 class JsonCatalog:
     source = "json"
@@ -206,7 +197,7 @@ class JsonCatalog:
 
 
 # ------------------------------------------------------------------
-# Fonte Supabase (padrão)
+# Catálogo no Supabase
 # ------------------------------------------------------------------
 class SupabaseCatalog:
     source = "supabase"
@@ -220,21 +211,19 @@ class SupabaseCatalog:
             )
         self.url = url
         self.key = key
-        self.write_key = write_key or key  # escrita pode exigir a chave service_role (só no servidor!)
+        self.write_key = write_key or key  # para gravar pode ser preciso a chave service_role
         self.table = table
         self.stock_table = stock_table
         self.cache_seconds = max(0, cache_seconds)
-        # Produto que existe na tabela mas não tem NENHUM registro de estoque (nem linha em "estoque",
-        # nem coluna própria) aparece na loja com esta quantidade, em vez de sumir. 0 = esconder.
+        # Estoque usado para produto sem nenhum registro de estoque. Com 0 ele não aparece na loja.
         self.untracked_stock = max(0, int(untracked_stock))
-        self.missing_stock_table = None  # nome configurado que o Supabase disse não existir
-        self._cache = None  # (instante, produtos normalizados)
-        self._cols = {}  # campo lógico -> nome real da coluna (aprendido das linhas lidas)
+        self.missing_stock_table = None  # preenchido se a tabela de estoque configurada não existir
+        self._cache = None  # (horário, produtos)
+        self._cols = {}  # campo -> nome real da coluna no banco
         self._stock_cols = {}
-        self._samples = {}  # coluna -> um valor de exemplo (para saber se lista é texto ou array)
+        self._samples = {}  # coluna -> valor de exemplo (para saber se a lista é texto ou array)
         self._lock = threading.Lock()
 
-    # ---------- HTTP ----------
     def _request(self, method, table, query="", body=None, write=False):
         endpoint = f"{self.url}/rest/v1/{urllib.parse.quote(table, safe='')}{query}"
         key = self.write_key if write else self.key
@@ -279,7 +268,7 @@ class SupabaseCatalog:
             hint = ""
         return f"Supabase respondeu {code}. {hint} {detail}".strip()
 
-    # ---------- leitura ----------
+    # Leitura
     def _fetch_rows(self, table):
         rows = self._request("GET", table, "?select=*&limit=1000")
         if not isinstance(rows, list):
@@ -296,7 +285,7 @@ class SupabaseCatalog:
                         columns[field] = key
 
     def _read_all(self):
-        """Lê produtos e estoque do banco. Devolve (linhas, soma do estoque por produto ou None)."""
+        """Lê produtos e estoque. Retorna (linhas, estoque somado por produto ou None)."""
         rows = self._fetch_rows(self.table)
         stock_rows = None
         if self.stock_table:
@@ -305,7 +294,7 @@ class SupabaseCatalog:
             except CatalogError as e:
                 if not str(e).startswith("Supabase respondeu 404"):
                     raise
-                # Não existe tabela de estoque separada: o estoque é uma coluna da própria tabela de produtos.
+                # Sem tabela de estoque: usa a coluna de estoque da própria tabela de produtos
                 print(f'[NAP+] AVISO: tabela de estoque "{self.stock_table}" não existe; usando a coluna de estoque de "{self.table}". '
                       "Confira SUPABASE_STOCK_TABLE no .env.")
                 self.missing_stock_table = self.stock_table
@@ -328,7 +317,7 @@ class SupabaseCatalog:
         return rows, stock_by_product
 
     def _resolve_stock(self, row, stock_by_product):
-        """(quantidade, de_onde_veio). Linha em "estoque" > coluna do próprio produto > sem controle."""
+        """Retorna (quantidade, origem). Ordem: tabela de estoque, coluna do produto, valor padrão."""
         if stock_by_product is not None:
             pid = str(_pick(row, FIELD_ALIASES["id"]))
             if pid in stock_by_product:
@@ -336,7 +325,6 @@ class SupabaseCatalog:
         own = _pick(row, FIELD_ALIASES["stock"])
         if own is not None:
             return own, "coluna do produto"
-        # Nenhum registro de estoque em lugar nenhum (inclui tabela de estoque com nome errado/inexistente).
         return self.untracked_stock, "sem registro de estoque"
 
     def list_all(self, fresh=False):
@@ -358,7 +346,7 @@ class SupabaseCatalog:
         return products
 
     def diagnose(self):
-        """Explica, produto por produto, por que aparece ou não aparece na loja (para o admin conferir)."""
+        """Lista quais produtos aparecem na loja e o motivo dos que não aparecem."""
         rows, stock_by_product = self._read_all()
         shown, hidden, untracked = 0, [], []
         for r in rows:
@@ -389,12 +377,12 @@ class SupabaseCatalog:
         with self._lock:
             self._cache = None
 
-    # ---------- escrita ----------
+    # Escrita
     def _col(self, field):
         return self._cols.get(field) or FIELD_ALIASES[field][0]
 
     def _has_col(self, field):
-        # Tabela ainda sem linhas: não dá para saber as colunas, então tenta todas.
+        # Se a tabela ainda está vazia não sabemos as colunas, então envia todas
         return not self._cols or field in self._cols
 
     def _row_body(self, data):
@@ -406,7 +394,7 @@ class SupabaseCatalog:
             if field in LIST_FIELDS:
                 value = to_list(value)
                 sample = self._samples.get(self._col(field))
-                if isinstance(sample, str):  # coluna de texto: grava como texto, não como array
+                if isinstance(sample, str):  # coluna de texto: grava como texto
                     value = json.dumps(value, ensure_ascii=False) if sample.strip().startswith("[") else ", ".join(value)
             body[self._col(field)] = value
         return body
@@ -420,7 +408,7 @@ class SupabaseCatalog:
 
     def _set_stock(self, product_id, quantity):
         quantity = max(0, int(quantity))
-        if not self.stock_table:  # estoque mora na própria linha do produto
+        if not self.stock_table:  # estoque fica na própria tabela de produtos
             self._request("PATCH", self.table, self._id_filter(product_id), {self._col("stock"): quantity}, write=True)
             return
         fk = self._stock_cols.get("fk") or STOCK_FK_COLUMNS[0]
@@ -429,12 +417,12 @@ class SupabaseCatalog:
         if len(existing) == 1:
             self._request("PATCH", self.stock_table, self._stock_filter(product_id), {qty: quantity}, write=True)
             return
-        if len(existing) > 1:  # várias linhas somam no estoque: junta tudo numa só
+        if len(existing) > 1:  # se houver várias linhas, junta numa só
             self._request("DELETE", self.stock_table, self._stock_filter(product_id), write=True)
         self._request("POST", self.stock_table, "", {fk: product_id, qty: quantity}, write=True)
 
     def create(self, data):
-        self.list_all(fresh=True)  # aprende nomes de colunas e exemplos de valores
+        self.list_all(fresh=True)  # atualiza os nomes das colunas antes de gravar
         body = self._row_body(data)
         if not self.stock_table and "stock" in data:
             body[self._col("stock")] = max(0, int(data["stock"]))
@@ -447,7 +435,7 @@ class SupabaseCatalog:
             try:
                 self._set_stock(new_id, data.get("stock", 0))
             except CatalogError:
-                try:  # não deixa produto "órfão" sem linha de estoque
+                try:  # desfaz a criação para não ficar produto sem estoque
                     self._request("DELETE", self.table, self._id_filter(new_id), write=True)
                 except CatalogError:
                     pass
@@ -459,7 +447,7 @@ class SupabaseCatalog:
         current = self.get(product_id, fresh=True)
         if current is None:
             return None
-        product_id = current["id"]  # id com o tipo real do banco (int/uuid), não o texto da URL
+        product_id = current["id"]  # usa o id com o tipo do banco (int/uuid), não o texto da URL
         body = self._row_body(data)
         if body:
             self._request("PATCH", self.table, self._id_filter(product_id), body, write=True)
@@ -474,7 +462,7 @@ class SupabaseCatalog:
             return False
         product_id = raw["id"]
         flag = next((c for c in ACTIVE_COLUMNS if c in self._samples), None)
-        if flag:  # tabela tem "ativo": desativa em vez de apagar (preserva histórico de pedidos)
+        if flag:  # se existe coluna "ativo", só desativa para manter o histórico
             self._request("PATCH", self.table, self._id_filter(product_id), {flag: False}, write=True)
         else:
             if self.stock_table:
@@ -485,7 +473,7 @@ class SupabaseCatalog:
 
 
 # ------------------------------------------------------------------
-# Fábrica: escolhe a fonte pelo PRODUCTS_SOURCE (mesma variável da IA-NAP)
+# Cria o catálogo de acordo com PRODUCTS_SOURCE
 # ------------------------------------------------------------------
 def create_catalog(env=None, base_dir=None):
     env = os.environ if env is None else env
@@ -494,7 +482,7 @@ def create_catalog(env=None, base_dir=None):
 
     if source == "supabase":
         url = (env.get("SUPABASE_URL") or "").strip().rstrip("/")
-        url = re.sub(r"/rest/v1$", "", url)  # aceita a URL com ou sem /rest/v1, como a IA-NAP
+        url = re.sub(r"/rest/v1$", "", url)  # aceita a URL com ou sem /rest/v1
         return SupabaseCatalog(
             url=url,
             key=env.get("SUPABASE_KEY") or "",

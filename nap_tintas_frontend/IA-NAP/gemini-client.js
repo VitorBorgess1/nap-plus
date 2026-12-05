@@ -1,111 +1,101 @@
-// gemini-client.js - ÚNICO arquivo que conversa com a API do Google Gemini (via HTTPS, no backend).
-// A chave vem de config.js (.env). Nunca é impressa em log nem enviada ao navegador.
+// Chamadas à API do Google Gemini
 
-const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"; // endereço oficial da API
+const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
 
-// Erro próprio para sabermos que o problema veio do Gemini.
 class GeminiError extends Error {
   constructor(message, status) {
-    super(message); // guarda a mensagem
-    this.name = "GeminiError"; // nome do erro
-    this.status = status; // código HTTP (ex.: 429)
+    super(message);
+    this.name = "GeminiError";
+    this.status = status;
   }
 }
 
-// Extrai um objeto JSON do texto devolvido pelo modelo (remove ```json ... ``` se vier).
+// Converte o texto do modelo em objeto, removendo ```json ... ``` se vier
 function parseJsonText(text) {
-  const clean = String(text).replace(/```json|```/gi, "").trim(); // tira cercas de markdown
+  const clean = String(text).replace(/```json|```/gi, "").trim();
   try {
-    return JSON.parse(clean); // caso normal: já é JSON puro
+    return JSON.parse(clean);
   } catch {
-    const start = clean.indexOf("{"); // procura o primeiro {
-    const end = clean.lastIndexOf("}"); // e o último }
-    if (start >= 0 && end > start) return JSON.parse(clean.slice(start, end + 1)); // tenta só o trecho
+    const start = clean.indexOf("{");
+    const end = clean.lastIndexOf("}");
+    if (start >= 0 && end > start) return JSON.parse(clean.slice(start, end + 1));
     throw new GeminiError("O Gemini não devolveu um JSON válido.");
   }
 }
 
-// Cria o cliente. "fetchImpl" permite trocar o fetch nos testes (sem chamar a internet).
-// timeoutMs: desiste de uma chamada travada após 20s (para o modelo reserva assumir logo).
-// retryDelayMs: espera antes de tentar de novo quando o Gemini está sobrecarregado (503) ou com limite (429).
-// minAttemptMs: com um "deadline" (hora limite), não começa nova tentativa/modelo reserva se sobrar menos que isso.
+// fetchImpl pode ser trocado nos testes para não acessar a internet.
+// timeoutMs: tempo máximo de cada chamada.
+// retryDelayMs: espera antes de tentar de novo quando dá 503 ou 429.
+// minAttemptMs: com deadline, só tenta de novo se sobrar pelo menos esse tempo.
 function createGeminiClient({ apiKey, model, fallbackModel, timeoutMs = 20000, retryDelayMs = 1500, minAttemptMs = 1500, fetchImpl = fetch }) {
-  // Faz UMA chamada a UM modelo.
   async function callModel(modelName, { system, contents, temperature, schema }, limitMs = timeoutMs) {
-    const controller = new AbortController(); // permite cancelar se demorar demais
-    const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(timeoutMs, limitMs))); // cancela após o tempo limite (o menor entre o da chamada e o que sobra do total)
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(timeoutMs, limitMs))); // usa o menor entre o timeout e o tempo que sobra
     try {
       const response = await fetchImpl(`${ENDPOINT}/${modelName}:generateContent`, {
         method: "POST",
         headers: {
-          "Content-Type": "application/json", // enviamos JSON
-          "x-goog-api-key": apiKey, // chave no cabeçalho (não vai na URL)
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
         },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] }, // regras fixas do assistente
-          contents, // conversa (papéis "user" e "model")
+          systemInstruction: { parts: [{ text: system }] },
+          contents,
           generationConfig: {
-            responseMimeType: "application/json", // pede resposta em JSON
-            // [CORREÇÃO] responseSchema OBRIGA o Gemini a devolver exatamente os campos
-            // que o código espera. Sem isso, o modelo só "tentava" seguir o formato
-            // descrito em texto no prompt, e às vezes devolvia uma estrutura um pouco
-            // diferente — o que fazia a IA parecer "sem resposta" ou "sem recomendação".
+            responseMimeType: "application/json",
+            // Com o schema o Gemini devolve exatamente os campos que esperamos
             ...(schema ? { responseSchema: schema } : {}),
-            temperature, // baixa = mais estável e menos "criativo"
+            temperature,
           },
         }),
-        signal: controller.signal, // liga o cancelamento
+        signal: controller.signal,
       });
       if (!response.ok) {
-        // Lê só o começo do corpo do erro (sem a chave) para facilitar o diagnóstico.
         const body = (await response.text()).slice(0, 300);
         throw new GeminiError(`Gemini respondeu HTTP ${response.status}: ${body}`, response.status);
       }
-      const data = await response.json(); // resposta completa
-      const parts = data?.candidates?.[0]?.content?.parts || []; // partes do texto
-      const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join(""); // junta o texto (ignora "pensamentos")
+      const data = await response.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join(""); // ignora as partes de "pensamento" do modelo
       if (!text) throw new GeminiError("Resposta vazia do Gemini (possível bloqueio de segurança).");
-      return parseJsonText(text); // devolve o objeto JSON já convertido
+      return parseJsonText(text);
     } catch (err) {
       if (err.name === "AbortError") throw new GeminiError("Tempo esgotado ao chamar o Gemini.", 408);
       throw err;
     } finally {
-      clearTimeout(timer); // limpa o cronômetro
+      clearTimeout(timer);
     }
   }
 
-  // Chamada ao modelo principal com UMA nova tentativa se ele estiver sobrecarregado (picos de demanda são passageiros).
-  // [CORREÇÃO] "left" = quanto tempo ainda sobra do teto total (Infinity se não houver deadline: comportamento antigo).
+  // Tenta mais uma vez quando o modelo está sobrecarregado (503) ou no limite (429).
+  // left() retorna quanto tempo ainda sobra (Infinity se não houver deadline).
   async function callWithRetry(modelName, args, left) {
     try {
       return await callModel(modelName, args, left());
     } catch (err) {
       if (err.status !== 503 && err.status !== 429) throw err;
-      if (left() < retryDelayMs + minAttemptMs) throw err; // sem tempo para outra tentativa: desiste já
+      if (left() < retryDelayMs + minAttemptMs) throw err;
       console.warn(`[IA-NAP] Modelo "${modelName}" sobrecarregado (HTTP ${err.status}); tentando de novo...`);
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
       return await callModel(modelName, args, left());
     }
   }
 
-  // Só vale tentar o modelo reserva quando o erro pode ser do modelo/capacidade (não de chave inválida).
+  // Erro de chave inválida não adianta tentar em outro modelo
   const canFallback = (err) => !err.status || [404, 408, 429, 500, 502, 503, 504].includes(err.status);
 
   return {
-    // Pede ao Gemini uma resposta em JSON; tenta o modelo reserva se o principal falhar.
-    // deadline (opcional) = hora limite em ms (Date.now() + tempo). Garante que retry + modelo reserva nunca passem dela.
+    // deadline (opcional): horário limite em ms. Novas tentativas e modelo reserva respeitam esse limite.
     async generateJson({ system, contents, temperature = 0.2, schema, deadline }) {
       if (!apiKey) throw new GeminiError("GEMINI_API_KEY não configurada no .env da IA-NAP.", 503);
       const left = () => (Number.isFinite(deadline) ? deadline - Date.now() : Infinity);
       try {
         return await callWithRetry(model, { system, contents, temperature, schema }, left);
       } catch (err) {
-        // [DIAGNÓSTICO] Mostra no terminal (npm start) a causa real do erro do Gemini
-        // (ex.: "HTTP 404" = nome de modelo inválido/sem acesso, "HTTP 429" = cota excedida).
         console.warn(`[IA-NAP] Falha no modelo "${model}": ${err.message}`);
         if (fallbackModel && fallbackModel !== model && canFallback(err) && left() >= minAttemptMs) {
           try {
-            return await callModel(fallbackModel, { system, contents, temperature, schema }, left()); // segunda chance (só com o tempo que sobra)
+            return await callModel(fallbackModel, { system, contents, temperature, schema }, left());
           } catch (err2) {
             console.warn(`[IA-NAP] Falha no modelo reserva "${fallbackModel}": ${err2.message}`);
             throw err2;

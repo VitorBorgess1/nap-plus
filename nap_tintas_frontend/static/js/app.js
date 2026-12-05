@@ -1,11 +1,9 @@
-/* ============================================================
-   APP.JS — página inicial (assistente inteligente NAP+)
-   ============================================================ */
+/* Página inicial: assistente NAP+ */
 
 let aiHistory = [];
-let aiProducts = [];   // produtos do último resultado da IA (o clique no botão busca o produto aqui)
+let aiProducts = []; // produtos da última resposta da IA, usados pelo botão do carrinho
 
-// Aviso rápido (mesmo visual da página de produtos). Cria o #toast se a página não tiver.
+// Aviso rápido no canto da tela (cria o #toast se a página não tiver)
 function showToast(message) {
     let toast = document.getElementById("toast");
     if (!toast) {
@@ -20,7 +18,7 @@ function showToast(message) {
     showToast.timer = setTimeout(() => toast.classList.remove("show"), 1800);
 }
 
-// Só dá para comprar produto com preço cadastrado e estoque. Do contrário o botão fica desabilitado.
+// Botão do card: desabilitado se o produto não tem preço ou estoque
 function cartButtonHtml(product) {
     const price = Number(product.price);
     const stock = Number(product.stock);
@@ -29,7 +27,7 @@ function cartButtonHtml(product) {
     return `<button class="btn btn-primary mini-product-btn" type="button" data-product-id="${escapeHtml(product.id)}">Adicionar ao carrinho</button>`;
 }
 
-// Usa o MESMO carrinho da página de produtos (addToCart do common.js, localStorage "nap_tintas_cart").
+// Usa o mesmo carrinho da página de produtos (addToCart do common.js)
 function addAiProductToCart(id) {
     const product = aiProducts.find(p => String(p.id) === String(id));
     if (!product) return;
@@ -46,7 +44,7 @@ function addAiProductToCart(id) {
     showToast(`${product.name} adicionado ao carrinho.`);
 }
 
-// [CATÁLOGO NOVO] Com preço cadastrado mostra o valor; sem preço (0/vazio no banco) manda consultar a equipe, nunca "R$ 0,00".
+// Produto sem preço mostra "Consulte a equipe NAP" em vez de R$ 0,00
 function formatPrice(price) {
     const value = Number(price);
     return value > 0 ? `R$ ${value.toFixed(2).replace(".", ",")}` : "Consulte a equipe NAP";
@@ -59,18 +57,17 @@ async function getRecommendations() {
 
     if (!input || !result || !button) return;
 
-    // Clique no botão de um card da IA (um só ouvinte para todos os cards, mesmo os criados depois).
+    // Um listener só para os botões de todos os cards
     result.addEventListener("click", event => {
         const addButton = event.target.closest("[data-product-id]");
         if (addButton && !addButton.disabled) addAiProductToCart(addButton.dataset.productId);
     });
 
-    // [ENTER PARA ENVIAR] Enter envia a mensagem; Shift+Enter continua pulando linha na caixa de texto.
+    // Enter envia, Shift+Enter quebra linha
     input.addEventListener("keydown", (event) => {
-        // isComposing = o usuário está escolhendo uma letra acentuada/IME: não deve enviar nesse momento.
         if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-            event.preventDefault();          // impede o "pular linha" padrão do Enter
-            if (!button.disabled) button.click(); // reaproveita o mesmo envio do botão (e ignora se já está enviando)
+            event.preventDefault();
+            if (!button.disabled) button.click();
         }
     });
 
@@ -115,7 +112,6 @@ async function getRecommendations() {
                 );
             }
 
-            // Guarda o histórico da conversa
             aiHistory.push({
                 role: "user",
                 text: message
@@ -130,10 +126,6 @@ async function getRecommendations() {
 
             let html = "";
 
-            // ====================================================
-            // RESPOSTA DA IA
-            // ====================================================
-
             if (data.message) {
                 html += `
                     <div class="ai-response">
@@ -141,10 +133,6 @@ async function getRecommendations() {
                     </div>
                 `;
             }
-
-            // ====================================================
-            // PRODUTOS RECOMENDADOS
-            // ====================================================
 
             const products = data.products || [];
             aiProducts = products;
@@ -169,7 +157,6 @@ async function getRecommendations() {
                 `).join("");
             }
 
-            // Caso a IA não tenha retornado absolutamente nada
             if (!html) {
                 html = `
                     <div class="ai-response">
@@ -183,7 +170,6 @@ async function getRecommendations() {
 
             result.innerHTML = html;
 
-            // Limpa o campo depois da pergunta
             input.value = "";
 
         } catch (error) {

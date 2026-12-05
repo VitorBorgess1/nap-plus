@@ -1,101 +1,62 @@
-# IA-NAP — Módulo de Inteligência Artificial do NAP+
+# IA-NAP — Assistente de vendas do NAP+
 
-Assistente inteligente de vendas e recomendação de produtos da NAP Tintas.
-Serviço **Node.js isolado**, separado do backend Flask do site, que fala com
-a **API do Google Gemini**.
+Serviço em Node.js, separado do Flask, que usa a API do Google Gemini para recomendar produtos da NAP Tintas.
 
-Não é um chatbot genérico: ele interpreta a necessidade do cliente, consulta
-o catálogo real (`data/products.json`), respeita estoque, nunca inventa
-produto/preço/estoque, e redireciona assuntos fora do escopo da NAP Tintas.
+A assistente interpreta o que o cliente precisa, busca no catálogo real (Supabase), só oferece produtos com estoque e não inventa produto, preço nem estoque. Assuntos fora do contexto da loja recebem uma resposta padrão.
 
-## Fluxo
+## Como funciona
 
 ```text
-Cliente → Frontend (app.js)
-        → Flask (POST /api/ai/chat, apenas repassa a mensagem)
-        → IA-NAP (Node, POST /api/chat)
-             1) Gemini INTERPRETA a mensagem → JSON de necessidade
-             2) Código (product-search.js) CONSULTA catálogo + estoque
-             3) Gemini ESCREVE a resposta natural usando só dados reais
-        → Flask → Frontend
+Cliente → app.js → Flask (POST /api/ai/chat) → IA-NAP (POST /api/chat)
+    1) o Gemini interpreta a mensagem e devolve um JSON com a necessidade
+    2) product-search.js busca no catálogo e confere o estoque
+    3) o Gemini escreve a resposta usando só os produtos encontrados
+→ Flask → app.js
 ```
 
-A IA nunca decide sozinha se um produto existe, tem estoque ou qual o preço:
-isso é sempre resolvido em `product-search.js` / `product-repository.js`
-(código determinístico). O Gemini só interpreta linguagem e escreve texto.
+Quem decide se o produto existe, se tem estoque e qual o preço é o código (`product-search.js` e `product-repository.js`), não o Gemini. Antes de devolver a resposta, o `nap-ai.js` ainda confere se os preços citados batem com o catálogo e se não há links; se algo estiver errado, usa uma mensagem padrão.
 
 ## Arquivos
 
-| Arquivo | Responsabilidade |
+| Arquivo | O que faz |
 |---|---|
-| `server.js` | Servidor Express. Expõe `POST /api/chat` e `GET /health`. |
-| `nap-ai.js` | Orquestra o fluxo completo (interpretar → consultar → responder). |
-| `prompts.js` | Textos de instrução (prompts) enviados ao Gemini. |
-| `gemini-client.js` | Único arquivo que faz requisições HTTPS ao Gemini. |
-| `product-search.js` | Cruza a necessidade do cliente com o catálogo (pontuação, estoque, orçamento). |
-| `product-repository.js` | Único ponto que sabe **de onde vêm** os produtos (Supabase por padrão; JSON só p/ dev). |
-| `config.js` | Lê o `.env` e centraliza as configurações. |
-| `products-test.json` | Cópia do catálogo para os testes automatizados. |
-| `tests/` | Testes automatizados (10 cenários pedidos + testes do servidor HTTP). |
+| `server.js` | servidor Express (`POST /api/chat` e `GET /health`) |
+| `nap-ai.js` | fluxo da conversa (interpretar → buscar → responder) |
+| `prompts.js` | prompts e schemas enviados ao Gemini |
+| `gemini-client.js` | chamadas ao Gemini, com nova tentativa e modelo reserva |
+| `product-search.js` | pontuação de compatibilidade, estoque e orçamento |
+| `product-repository.js` | leitura dos produtos (Supabase ou JSON) |
+| `product-text.js` | limpa anotações internas da descrição dos produtos |
+| `config.js` | configurações lidas do `.env` |
+| `inspecionar-banco.js` | mostra como estão as tabelas e como a IA vê cada produto |
+| `products-test.json` | catálogo usado quando não há `data/products.json` |
+| `tests/` | testes automatizados |
 
 ## Instalar e rodar
 
+Precisa do Node.js 18 ou mais novo.
+
 ```bash
-# 1. Instale o Node.js 18+ (https://nodejs.org)
-# 2. No terminal, entre na pasta da IA
 cd IA-NAP
-
-# 3. Instale as dependências
 npm install
-
-# 4. Crie o arquivo de variáveis de ambiente
-cp .env.example .env
-
-# 5. Abra o .env e cole sua chave do Gemini em GEMINI_API_KEY
-
-# 6. Rode o servidor da IA
+cp .env.example .env    # preencha GEMINI_API_KEY e as variáveis do Supabase
 npm start
 ```
 
-Se tudo certo, aparece:
-```text
-IA-NAP no ar em http://127.0.0.1:3001 (modelo: gemini-3.8-flash)
-```
+Se estiver tudo certo, aparece `IA-NAP no ar em http://127.0.0.1:3001`. Com o Flask rodando (`python app.py`), a seção da assistente na página inicial já funciona.
 
-Com o site Flask rodando normalmente (`python app.py`, porta 5000), a seção
-**NAP INTELIGENTE** da página inicial já conversa com a IA através da rota
-`POST /api/ai/chat` do `app.py`, que só repassa a mensagem para a IA-NAP.
+A chave do Gemini é criada em https://aistudio.google.com/apikey e fica só no `.env`. Ela nunca vai para o navegador nem para o GitHub.
 
-> Se a IA-NAP não estiver rodando, o site mostra uma mensagem amigável de
-> assistente indisponível — o restante do site continua funcionando normalmente.
-
-## Como obter a chave do Gemini
-
-1. Acesse https://aistudio.google.com/apikey
-2. Faça login com uma conta Google.
-3. Clique em **Create API key** (criar chave de API).
-4. Copie a chave gerada.
-5. Cole no arquivo `IA-NAP/.env`, na linha `GEMINI_API_KEY=`.
-
-**Nunca** coloque essa chave em HTML, CSS, JavaScript do navegador ou no
-GitHub. Ela deve existir apenas dentro do `.env` (que já está no `.gitignore`).
-
-## Como testar
-
-Testes automatizados (usam um Gemini "falso", não gastam cota nem precisam de
-internet):
+## Testes
 
 ```bash
-cd IA-NAP
-npm test
+npm test             # usa um Gemini falso, não precisa de internet
+npm run test:live    # usa o Gemini de verdade (gasta cota)
 ```
 
-Cobre os 10 cenários pedidos: recomendação simples, umidade, mofo, ambiente
-externo, orçamento, cor, pergunta incompleta, produto sem estoque, assunto
-fora de contexto e informação desconhecida.
+O `npm test` cobre recomendação simples, umidade, mofo, área externa, orçamento, cor, pergunta incompleta, produto sem estoque, assunto fora do contexto, injeção de prompt, limite de requisições e leitura do Supabase.
 
-Teste manual (com o Gemini de verdade, depois de configurar o `.env` e rodar
-`npm start`):
+Teste manual com o servidor rodando:
 
 ```bash
 curl -X POST http://127.0.0.1:3001/api/chat \
@@ -103,63 +64,29 @@ curl -X POST http://127.0.0.1:3001/api/chat \
   -d '{"message":"Minha parede do quarto está com muita umidade.","history":[]}'
 ```
 
-Outras mensagens para testar:
-- "Quero pintar minha sala."
-- "Tem mofo na parede."
-- "Quero pintar a fachada da minha casa."
-- "Quero pintar meu quarto e tenho até 300 reais."
-- "Preciso de uma tinta boa." (a IA deve perguntar mais detalhes)
-- "Quem descobriu o Brasil?" (a IA deve redirecionar para a NAP Tintas)
+Para conferir o banco: `node inspecionar-banco.js` (ou `node inspecionar-banco.js cores`).
 
-Ou pela própria interface: rode os dois servidores e acesse
-`http://127.0.0.1:5000` → seção **NAP INTELIGENTE**.
+## Catálogo
 
-## Catálogo compartilhado com o site (Supabase)
+Por padrão `PRODUCTS_SOURCE=supabase`. O Flask lê o mesmo `IA-NAP/.env`, então o que o admin altera no site é o que a IA enxerga (com cache de `SUPABASE_CACHE_SECONDS`, padrão 3 s). Com `PRODUCTS_SOURCE=json` a IA lê `data/products.json`.
 
-O padrão agora é `PRODUCTS_SOURCE=supabase`, e o **Flask lê o mesmo `IA-NAP/.env`**
-(`catalog.py` no site espelha este repositório). Resultado: o que o admin cadastra/zera no
-site é exatamente o que a IA enxerga (cache de `SUPABASE_CACHE_SECONDS`, 10 s por padrão).
-Veja `.env.example`. Se faltar `SUPABASE_URL`/`SUPABASE_KEY`, a IA e o site não sobem.
+## Formato da API
 
-## (Histórico) Migrar de `products.json` para Supabase
+Requisição para `/api/ai/chat` (Flask) ou `/api/chat` (IA-NAP):
 
-A IA nunca lê `products.json` diretamente — ela sempre passa por
-`product-repository.js`. Quando o Supabase estiver pronto:
-
-1. Crie uma classe nova em `product-repository.js`, por exemplo
-   `SupabaseProductRepository`, com os mesmos métodos `listAll()` e
-   `getById(id)` que `JsonProductRepository` já tem hoje.
-2. Na função `createProductRepository`, adicione um `if` para
-   `config.productsSource === "supabase"` retornando essa nova classe.
-3. No `.env`, troque `PRODUCTS_SOURCE=json` por `PRODUCTS_SOURCE=supabase`
-   e adicione as credenciais do Supabase (URL e chave) em novas variáveis.
-
-**Nenhum outro arquivo precisa mudar** — `nap-ai.js`, `product-search.js`,
-`prompts.js`, `server.js` e o `app.py` continuam exatamente iguais, porque
-todos dependem apenas da interface do repositório (`listAll`/`getById`), não
-de como os dados são armazenados.
-
-## Integração com o site
-
-O restante da equipe não precisa mexer na IA-NAP diretamente. Basta que o
-Flask (`app.py`) continue chamando:
-
-```text
-POST /api/ai/chat   (no Flask, já implementado)
-  → encaminha para → POST http://127.0.0.1:3001/api/chat  (IA-NAP)
-```
-
-Corpo esperado por `/api/ai/chat`:
 ```json
-{ "message": "texto do cliente", "history": [{"role": "user", "text": "..."}, {"role": "assistant", "text": "..."}] }
+{ "message": "texto do cliente", "history": [{ "role": "user", "text": "..." }, { "role": "assistant", "text": "..." }] }
 ```
 
 Resposta:
+
 ```json
 {
-  "message": "resposta em linguagem natural",
-  "products": [ /* produtos DISPONÍVEIS, dados reais do catálogo */ ],
-  "unavailable": [ /* produtos compatíveis mas sem estoque */ ],
+  "message": "resposta para o cliente",
+  "products": [],
+  "unavailable": [],
   "needs_more_information": false
 }
 ```
+
+`products` traz só produtos com estoque; `unavailable` traz os compatíveis que estão sem estoque.

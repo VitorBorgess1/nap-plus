@@ -1,5 +1,5 @@
-// tests/gemini-client.test.js - Latência: o tempo TOTAL da conversa tem teto, mesmo com o Gemini travado/sobrecarregado.
-// Usa um fetch falso e tempos pequenos (escala 1:100: 20s reais = 200ms aqui), então roda em ~1 segundo.
+// Testes de tempo limite do cliente do Gemini, com fetch falso.
+// Os tempos estão em escala 1:100 (20s reais = 200ms aqui).
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -8,7 +8,7 @@ const { createNapAI } = require("../nap-ai");
 const { createFakeRepository, SAMPLE_PRODUCTS } = require("./helpers/fake-repository");
 
 const abortError = () => Object.assign(new Error("abort"), { name: "AbortError" });
-// Gemini travado: só termina quando o cliente cancela (timeout).
+// Gemini travado: só termina quando o cliente cancela
 const hanging = (url, { signal }) => new Promise((_, rej) => signal.addEventListener("abort", () => rej(abortError())));
 // Gemini sobrecarregado: demora quase o timeout inteiro e responde 503.
 const slow503 = (url, { signal }) => new Promise((res, rej) => {

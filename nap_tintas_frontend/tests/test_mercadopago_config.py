@@ -60,6 +60,3 @@ class MercadoPagoConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-# Explicação didática: cada teste simula uma "foto" diferente do .env (sem nada, com tudo certo, com token de produção, com barra sobrando na URL) e verifica se mercadopago_config.py reage do jeito certo. Isso segue exatamente o mesmo estilo dos testes que já existem no projeto (unittest, sem precisar de internet).

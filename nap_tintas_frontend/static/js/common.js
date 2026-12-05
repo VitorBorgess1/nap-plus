@@ -1,8 +1,4 @@
-/* ============================================================
-   COMMON.JS — carregado em TODAS as páginas (via base.html)
-   Reúne o que antes se repetia em app.js, products.js e
-   checkout.js: carrinho, formatação de moeda e ícones.
-   ============================================================ */
+/* Funções usadas em todas as páginas (carregado no base.html) */
 
 const CART_KEY = "nap_tintas_cart";
 
@@ -53,9 +49,9 @@ function money(value) {
     });
 }
 
-/* ---------- Segurança (XSS) ----------
-   Todo texto vindo de produto, carrinho, API ou do usuário e inserido via innerHTML
-   DEVE passar por escapeHtml(); URLs de imagem passam por safeImageUrl(). */
+/* ---------- Segurança ----------
+   Qualquer texto colocado com innerHTML passa por escapeHtml().
+   URLs de imagem passam por safeImageUrl(). */
 
 function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, c => ({
@@ -63,7 +59,7 @@ function escapeHtml(value) {
     }[c]));
 }
 
-// Só aceita caminho interno, http(s) ou data:image (sem SVG). Qualquer outra coisa vira "".
+// Aceita caminho interno, http(s) ou data:image (sem SVG). O resto vira "".
 function safeImageUrl(value) {
     const url = String(value ?? "").trim();
     if (/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(url)) return url;
@@ -72,25 +68,22 @@ function safeImageUrl(value) {
     return /^https?:\/\/[^/]/i.test(url) ? url : "";
 }
 
-// Nome de ícone do sprite: só letras minúsculas, números e hífen.
+// Nome de ícone: letras minúsculas, números e hífen
 function safeIconName(value, fallback = "palette") {
     const name = String(value ?? "");
     return /^[a-z0-9-]{1,40}$/.test(name) ? name : fallback;
 }
 
 /* ---------- Ícones (Lucide) ----------
-   Os ícones ficam num sprite SVG em templates/partials/_icons.html.
-   Para usar em JS:  icon("check")
-   Para usar em HTML: {{ icon('check') }}  (macro em partials/_macros.html) */
+   Sprite em templates/partials/_icons.html.
+   JS: icon("check")   |   HTML: {{ icon('check') }} */
 
 const icon = name =>
     `<svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
 
-/* ---------- Sessão do cliente (DEMO — só no navegador) ----------
-   Enquanto não há backend, o "login" apenas guarda o cliente no navegador:
-   localStorage se marcou "Lembrar acesso", senão sessionStorage.
-   Ao ligar o backend, troque getCustomer/saveCustomer/logoutCustomer por
-   chamadas de API (ex.: GET /api/me, POST /api/login, POST /api/logout). */
+/* ---------- Sessão do cliente ----------
+   Por enquanto o login do cliente fica só no navegador
+   (localStorage com "Lembrar acesso", senão sessionStorage). */
 
 const CUSTOMER_KEY = "nap_tintas_customer";
 

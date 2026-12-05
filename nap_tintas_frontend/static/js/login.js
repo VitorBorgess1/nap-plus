@@ -1,17 +1,7 @@
-/* ============================================================
-   LOGIN DO CLIENTE — somente frontend (demonstração)
-   ------------------------------------------------------------
-   Valida os campos, "autentica" guardando o cliente no navegador
-   (veja getCustomer/saveCustomer em common.js) e redireciona.
-
-   Ao ligar o backend, troque o trecho marcado com [BACKEND] por:
-       const res = await fetch("/api/login", {
-           method: "POST",
-           headers: { "Content-Type": "application/json" },
-           body: JSON.stringify({ email, password, remember })
-       });
-   e trate erros (401 → "E-mail ou senha incorretos").
-   ============================================================ */
+/* Login do cliente
+   Ainda não tem backend: valida os campos e salva o cliente no navegador
+   (getCustomer/saveCustomer em common.js).
+   TODO: trocar pela chamada POST /api/login quando o backend estiver pronto. */
 
 document.addEventListener("DOMContentLoaded", () => {
     const form = document.getElementById("customer-login-form");
@@ -65,7 +55,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return setFieldError(password, "");
     }
 
-    // Some com o erro assim que o campo volta a ficar válido.
+    // Tira a mensagem de erro quando o campo fica válido
     email.addEventListener("input", () => {
         if (email.getAttribute("aria-invalid") === "true") validateEmail();
     });
@@ -82,7 +72,7 @@ document.addEventListener("DOMContentLoaded", () => {
         toggle.innerHTML = icon(visible ? "eye" : "eye-off");
     });
 
-    /* ---------- Links que dependem do backend ---------- */
+    /* ---------- Links ainda não implementados ---------- */
 
     document.querySelectorAll("[data-soon]").forEach(link => {
         link.addEventListener("click", event => {
@@ -93,7 +83,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     /* ---------- Envio ---------- */
 
-    // Só aceita caminhos internos (evita redirecionar para outro site).
+    // Só aceita caminho interno, para não redirecionar para outro site
     function nextUrl() {
         const next = new URLSearchParams(window.location.search).get("next");
         return next && /^\/(?![\/\\])/.test(next) ? next : "/";
@@ -120,7 +110,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         setLoading(true);
 
-        // [BACKEND] Simulação: qualquer e-mail válido + senha com 6+ caracteres entra.
+        // Simulação: qualquer e-mail válido com senha de 6+ caracteres entra
         setTimeout(() => {
             const value = email.value.trim().toLowerCase();
             saveCustomer(

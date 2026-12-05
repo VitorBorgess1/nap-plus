@@ -1,14 +1,10 @@
-"""Camada de reserva de estoque dos pedidos (NAP+ x Mercado Pago).
+"""Reserva de estoque dos pedidos.
 
-Em vez de debitar o estoque no instante em que o pedido é criado, este módulo
-só "reserva" as unidades por um tempo limitado (campo `reserved_until` dentro
-do próprio pedido). O estoque de verdade (lá no Supabase) só é debitado
-quando o pagamento é CONFIRMADO de fato — nunca antes disso.
+Quando o pedido é criado, as unidades ficam só reservadas por um tempo (campo
+`reserved_until`). O estoque no Supabase só é debitado quando o pagamento é confirmado.
 
-Por isso, "quanto está reservado" nunca é guardado como um número solto em
-algum lugar: ele é sempre CALCULADO, na hora, a partir dos pedidos que ainda
-estão com status "Aguardando pagamento" e cuja reserva não expirou. Assim
-esse número nunca pode ficar desatualizado/errado.
+O total reservado não fica salvo em lugar nenhum: é calculado na hora a partir dos
+pedidos "Aguardando pagamento" que ainda estão dentro do prazo.
 """
 from datetime import datetime, timedelta
 
@@ -17,12 +13,7 @@ STATUS_PAGO = "Pago"
 
 
 class ReservaDeEstoque:
-    """Reúne as operações de reserva/confirmação/liberação de estoque de um pedido.
-
-    Recebe, prontos, os mesmos objetos que o app.py já usa para guardar pedidos
-    (admin_data, o lock e a função de salvar em disco) e o catálogo de produtos
-    (para debitar o estoque de verdade só na hora da confirmação).
-    """
+    """Usa os mesmos dados de pedidos do app.py (admin_data, lock e função de salvar)."""
 
     def __init__(self, admin_data, lock, persist, catalog, minutos_reserva=30):
         self.admin_data = admin_data
@@ -38,12 +29,7 @@ class ReservaDeEstoque:
         return None
 
     def reservar_estoque_pedido(self, order):
-        """Registra o pedido com uma reserva temporária, SEM mexer no estoque do banco.
-
-        `order` já deve vir pronto (id, cliente, linhas, total, status =
-        "Aguardando pagamento"...) — esta função só acrescenta o prazo da
-        reserva e grava o pedido na lista.
-        """
+        """Salva o pedido com o prazo da reserva, sem mexer no estoque do banco."""
         with self.lock:
             order["reserved_until"] = (
                 datetime.now() + timedelta(minutes=self.minutos_reserva)
@@ -53,11 +39,9 @@ class ReservaDeEstoque:
         return order
 
     def confirmar_pagamento_pedido(self, order_id):
-        """Pagamento aprovado: debita o estoque de verdade e marca o pedido como Pago.
+        """Debita o estoque e marca o pedido como pago.
 
-        É seguro chamar mais de uma vez para o mesmo pedido (ex.: o Mercado
-        Pago reenviando o mesmo webhook): da segunda vez em diante, não faz
-        nada — não debita o estoque de novo.
+        Se o pedido já estiver pago (webhook repetido), não faz nada.
         """
         with self.lock:
             order = self._buscar_pedido(order_id)
@@ -77,29 +61,20 @@ class ReservaDeEstoque:
         return order
 
     def liberar_reserva_pedido(self, order_id, motivo="Cancelado"):
-        """Pagamento recusado, ou reserva expirada: libera o pedido.
-
-        Não precisa devolver nada ao estoque do banco, porque ele nunca tinha
-        sido debitado nesse pedido.
-        """
+        """Cancela a reserva. O estoque do banco não muda porque nunca foi debitado."""
         with self.lock:
             order = self._buscar_pedido(order_id)
             if order is None:
                 raise ValueError(f"Pedido {order_id} não encontrado.")
             if order.get("status") == STATUS_PAGO:
-                return order  # nunca cancela um pedido que já foi pago de verdade
+                return order  # pedido pago não pode ser cancelado aqui
             order["status"] = motivo
             order.pop("reserved_until", None)
             self.persist()
         return order
 
     def expirar_reservas_vencidas(self):
-        """Verifica todos os pedidos pendentes e libera os que passaram do prazo.
-
-        Não precisa de nenhum agendador externo rodando o tempo todo: basta
-        chamar esta função sempre que calcularmos o estoque disponível
-        (próximo método) — na prática, o efeito é o mesmo.
-        """
+        """Cancela os pedidos pendentes que passaram do prazo da reserva."""
         agora = datetime.now()
         liberados = []
         with self.lock:
@@ -122,7 +97,8 @@ class ReservaDeEstoque:
         return liberados
 
     def estoque_disponivel(self, product_id, estoque_total):
-        """Quanto ainda pode ser vendido desse produto, descontando reservas ativas."""
+        """Estoque total menos o que está reservado em pedidos pendentes."""
+        # Aproveita para expirar as reservas vencidas, assim não precisamos de um agendador
         self.expirar_reservas_vencidas()
         agora = datetime.now()
         reservado = 0
@@ -141,10 +117,3 @@ class ReservaDeEstoque:
                     if str(line.get("id")) == str(product_id):
                         reservado += int(line.get("quantity", 0))
         return max(0, int(estoque_total) - reservado)
-
-
-# Explicação didática:
-# A classe recebe "emprestado", no __init__, o mesmo ADMIN_DATA, o mesmo _ADMIN_LOCK e a mesma _persist_admin que o app.py já usa. Isso é importante: ela não cria um "mundo paralelo" de dados — ela trabalha em cima dos mesmos pedidos que o painel admin já lê e mostra.
-# Cada método que mexe nos dados usa with self.lock: — isso garante que, se duas coisas tentarem mudar um pedido ao mesmo tempo (ex.: o webhook do Mercado Pago chegando bem na hora que a reserva está expirando), elas acontecem uma de cada vez, nunca ao mesmo tempo.
-# confirmar_pagamento_pedido e liberar_reserva_pedido verificam primeiro se o pedido já está "Pago" antes de fazer qualquer coisa — essa é a proteção contra duas situações da vida real: o Mercado Pago pode reenviar a mesma notificação de webhook mais de uma vez, e nunca pode acontecer de um pedido já pago ser "cancelado" por engano depois.
-# Repare que estoque_disponivel chama expirar_reservas_vencidas() sozinha, no começo — ou seja, toda vez que a loja for mostrar "quantas unidades restam", o sistema automaticamente já limpa qualquer reserva vencida antes de calcular. Isso cobre a regra dos 30 minutos sem precisar de nenhum processo rodando separado em segundo plano.

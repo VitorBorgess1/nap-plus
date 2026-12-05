@@ -126,5 +126,3 @@ class PagamentoComMercadoPagoTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-#Explicação didática: o FakeMercadoPago é igualzinho, em espírito, ao FakePostgREST que já existe para o Supabase — um servidor de mentira, rodando só durante o teste, que finge ser https://api.mercadopago.com. Os 4 testes cobrem: (1) o caminho feliz, conferindo que o pedido certo foi enviado; (2) que o id da order e a forma de pagamento ficam salvos no pedido; (3) que um erro do Mercado Pago libera a reserva de estoque; (4) que, sem Mercado Pago configurado, tudo volta a funcionar no modo antigo.

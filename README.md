@@ -26,12 +26,13 @@ Fora de escopo nesta etapa: app mobile nativo, entrega física dos produtos, ges
 **Implementado**
 - Site institucional, catálogo com busca/filtros e carrinho (no navegador).
 - Catálogo e estoque no **Supabase**, compartilhados por site, painel e IA.
-- Checkout que **registra o pedido** (valida estoque, reserva as unidades e cria o pedido como "Aguardando pagamento").
+- Checkout que **registra o pedido** (valida estoque, reserva as unidades por 30 minutos e cria o pedido como "Aguardando pagamento").
+- Pagamento pelo **Mercado Pago** (Checkout Pro / Orders API): o cliente é redirecionado para o checkout e o webhook confirma o pagamento e baixa o estoque. Sem as credenciais no `.env`, o pedido fica reservado e o pagamento é combinado à parte.
 - Assistente de IA (Gemini) que recomenda produtos do catálogo com estoque (serviço `IA-NAP`, Node.js).
 - Painel `/admin` com login real via Supabase Auth: produtos/estoque (no Supabase) e cadastros manuais de pedidos, ordens de compra, expedições e fornecedores (arquivo `data/admin_data.json`).
 
 **Ainda NÃO implementado**
-- **Pagamentos:** não há gateway nem cobrança. O pagamento é combinado com o cliente fora do sistema e o status é alterado manualmente no painel.
+- **Pagamentos:** a integração com o Mercado Pago foi testada só no ambiente de teste (sandbox). Falta a confirmação de estoque pelo painel admin depois do pagamento.
 - **Clientes:** não há cadastro, banco de clientes nem login real de cliente (a tela `/login` é só demonstração visual).
 - **Pedidos:** ficam em arquivo JSON no servidor, não em banco de dados.
 - **Logística:** "Expedições" é um registro manual; não há integração com transportadoras, cálculo de frete nem rastreio.
@@ -58,7 +59,7 @@ Fora de escopo nesta etapa: app mobile nativo, entrega física dos produtos, ges
 
 ## Stack
 
-Python + Flask (backend e páginas), HTML/CSS/JavaScript (frontend), Supabase (catálogo, estoque e autenticação do painel), Node.js + Google Gemini (módulo de IA em `nap_tintas_frontend/IA-NAP`). Gateway de pagamento: **a definir**.
+Python + Flask (backend e páginas), HTML/CSS/JavaScript (frontend), Supabase (catálogo, estoque e autenticação do painel), Node.js + Google Gemini (módulo de IA em `nap_tintas_frontend/IA-NAP`). Pagamentos: Mercado Pago (Orders API).
 
 ## Estrutura do repositório
 
@@ -67,6 +68,8 @@ nap-plus/
 ├── README.md
 └── nap_tintas_frontend/
     ├── app.py, catalog.py      # Flask, APIs e catálogo (Supabase)
+    ├── estoque_reserva.py      # reserva de estoque dos pedidos
+    ├── mercadopago_*.py        # integração com o Mercado Pago
     ├── templates/, static/     # páginas, CSS e JS
     ├── IA-NAP/                 # serviço de IA (Node.js)
     ├── data/                   # products.json (só dev) e admin_data.json (não versionado)

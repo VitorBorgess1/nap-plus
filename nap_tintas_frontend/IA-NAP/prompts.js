@@ -1,6 +1,6 @@
-// prompts.js - todos os textos de instrução enviados ao Gemini ficam aqui (fácil de ajustar sem mexer na lógica).
+// Prompts enviados ao Gemini
 
-// ETAPA 1: o Gemini só INTERPRETA a conversa e devolve um JSON. Ele não recomenda produtos aqui.
+// Etapa 1: interpretar a conversa e devolver um JSON com o que o cliente precisa
 function buildInterpretSystem(vocabulary) {
   return `Você é o módulo de interpretação da assistente de vendas da NAP Tintas (loja de tintas e produtos para casa: veja as categorias reais no vocabulário abaixo).
 Sua ÚNICA tarefa: ler a conversa e devolver um JSON com a necessidade do cliente. Responda SOMENTE o JSON.
@@ -54,7 +54,7 @@ FORMATO EXATO DA RESPOSTA (JSON):
 }`;
 }
 
-// ETAPA 2: o Gemini recebe os DADOS REAIS já filtrados pelo código e escreve a resposta natural.
+// Etapa 2: escrever a resposta para o cliente com os produtos já filtrados
 const RESPOND_SYSTEM = `Você é a assistente de vendas da NAP Tintas (tintas e produtos para casa). Escreva em português do Brasil, com tom simpático e objetivo, como uma vendedora atenciosa.
 Você recebe um JSON com a necessidade do cliente e os produtos REAIS já filtrados pelo sistema (disponíveis e indisponíveis).
 
@@ -91,16 +91,7 @@ FORMATO EXATO DA RESPOSTA (JSON):
 { "message": string, "recommended_ids": string[] }
 "recommended_ids" deve conter apenas ids presentes em "available_products" (copie o id como texto), na ordem em que você recomenda. Se a pergunta for sobre um produto específico, inclua só ele.`;
 
-// [CORREÇÃO] Schemas JSON enviados junto com o prompt (campo "responseSchema" da API do Gemini).
-// Isso OBRIGA o formato da resposta a nível de API, em vez de confiar só na instrução em texto.
-// Sem isso, o Gemini às vezes devolvia campos faltando/renomeados e a IA parecia "não responder".
-
-// [CORREÇÃO 2] A API do Gemini (generateContent) exige os tipos do schema em
-// MAIÚSCULO ("STRING", "OBJECT", "ARRAY"...), seguindo o enum oficial da API
-// (ver referência: ai.google.dev/api/generate-content). Eu tinha escrito em
-// minúsculo ("string", "object"...) por engano — isso faz a API rejeitar a
-// requisição na hora com erro 400, antes mesmo de processar a mensagem do
-// cliente. É exatamente o que causava "pensa 1 segundo e não retorna nada".
+// Schemas de resposta (responseSchema). A API exige os tipos em maiúsculo ("STRING", "OBJECT"...).
 const INTERPRET_SCHEMA = {
   type: "OBJECT",
   properties: {
@@ -108,9 +99,7 @@ const INTERPRET_SCHEMA = {
     problem: { type: "STRING" },
     product_name: { type: "STRING" },
     environment: { type: "STRING" },
-    // [CORREÇÃO 3] A API do Gemini não aceita valor vazio ("") dentro de um "enum" —
-    // dava erro 400 "enum[2]: cannot be empty". Como o campo já não está em "required",
-    // quando a IA não sabe o ambiente ela simplesmente omite o campo (vira null sozinho).
+    // A API não aceita "" no enum; quando não souber, o modelo omite o campo
     environment_type: { type: "STRING", enum: ["interno", "externo"] },
     surface: { type: "STRING" },
     color: { type: "STRING" },
@@ -142,7 +131,7 @@ const RESPOND_SCHEMA = {
   type: "OBJECT",
   properties: {
     message: { type: "STRING" },
-    recommended_ids: { type: "ARRAY", items: { type: "STRING" } }, // texto: funciona com id numérico ou uuid do Supabase
+    recommended_ids: { type: "ARRAY", items: { type: "STRING" } }, // texto, para servir com id numérico ou uuid
   },
   required: ["message"],
 };

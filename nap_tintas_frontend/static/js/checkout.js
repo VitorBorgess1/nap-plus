@@ -1,10 +1,6 @@
-/* ============================================================
-   CHECKOUT.JS — página de checkout
-   Depende de common.js (getCart, saveCart, money, icon...)
-   ============================================================ */
+/* Página de checkout (usa funções do common.js) */
 
-// O carrinho guarda preço e nome de quando o produto foi adicionado. Antes de mostrar o total,
-// confere com o catálogo atual: preço mudou, produto saiu da loja ou o estoque diminuiu.
+// Atualiza o carrinho com o catálogo atual (preço, estoque e produtos removidos)
 async function syncCartWithCatalog() {
     const cart = getCart();
     if (!cart.length) return;
@@ -14,7 +10,7 @@ async function syncCartWithCatalog() {
         if (!response.ok) return;
         catalog = await response.json();
     } catch {
-        return;   // sem conexão: o servidor confere tudo de novo ao enviar o pedido
+        return; // o servidor confere tudo de novo quando o pedido for enviado
     }
     const byId = new Map(catalog.map(p => [String(p.id), p]));
     const notes = [];
@@ -117,8 +113,8 @@ async function submitPayment(event) {
     try {
         const response = await fetch("/api/payment", {
             method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({items: cart, customer})
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ items: cart, customer })
         });
 
         const data = await response.json();
@@ -134,7 +130,6 @@ async function submitPayment(event) {
         }
 
         result.innerHTML = `
-        
             <div class="success-message">
                 <strong>Pedido recebido!</strong>
                 <p>Número: ${escapeHtml(data.order.id)}</p>

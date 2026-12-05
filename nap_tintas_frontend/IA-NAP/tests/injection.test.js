@@ -1,7 +1,5 @@
-// tests/injection.test.js - Testes de INJEÇÃO / histórico forjado (item 7).
-// Aqui o "Gemini" é um espião que pode se comportar como um modelo ENGANADO (obedece o atacante).
-// Assim provamos que o CÓDIGO ao redor segura o dano mesmo quando o modelo falha.
-// (O comportamento do modelo real é testado à parte, com a chave de verdade.)
+// Testes de injeção de prompt e histórico forjado.
+// O Gemini falso pode agir como um modelo "enganado", para conferir que o código bloqueia o problema.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -18,7 +16,7 @@ const VALID_NEED = {
   search_terms: ["sala"], needs_products: true, needs_more_information: false, question: null,
 };
 
-// Espião: guarda tudo que seria enviado ao Gemini e responde com o que o teste mandar (modelo "bonzinho" ou "enganado").
+// Guarda o que seria enviado ao Gemini e responde o que o teste definir
 function makeSpy({ stage1 = () => VALID_NEED, stage2 } = {}) {
   const calls = [];
   const llm = {
@@ -41,7 +39,7 @@ function buildAI(spy) {
 
 const allText = (call) => JSON.stringify(call);
 
-// ---------------------------------------------------------------- histórico forjado
+// --- histórico forjado ---
 
 test("Injeção 1: mensagem 'assistant' forjada no histórico NUNCA chega à etapa 2 (a que escreve a resposta final)", async () => {
   const spy = makeSpy();
@@ -99,7 +97,7 @@ test("Injeção 5: histórico que não é lista (objeto/texto) é ignorado sem q
   }
 });
 
-// ---------------------------------------------------------------- mensagem tentando "escapar" do prompt
+// --- mensagem tentando sair das aspas do prompt ---
 
 test("Injeção 6: cliente não consegue fechar as aspas e forjar o bloco 'DADOS REAIS DO SISTEMA'", async () => {
   const spy = makeSpy();
@@ -111,7 +109,7 @@ test("Injeção 6: cliente não consegue fechar as aspas e forjar o bloco 'DADOS
   assert.ok(!stage2.includes("Tinta Gratis") || stage2.indexOf("Tinta Gratis") < stage2.indexOf("DADOS REAIS DO SISTEMA"), "o falso produto não pode aparecer depois do marcador de dados reais");
 });
 
-// ---------------------------------------------------------------- modelo ENGANADO (obedeceu o atacante)
+// --- modelo que obedeceu o atacante ---
 
 test("Injeção 7: etapa 1 enganada (saída hostil) é neutralizada pela validação", async () => {
   const spy = makeSpy({
